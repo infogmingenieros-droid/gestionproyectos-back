@@ -174,13 +174,17 @@ def create_project(user, data):
             start_date=start_date,
             end_date=end_date,
             available=data["mode"] == "available",
-            worker_edit=False,
+            worker_edit=data["worker_contribute"],
             worker_create=data["worker_contribute"],
             worker_state=data["worker_contribute"],
             created_at=timezone.now(),
             updated_at=timezone.now(),
         )
-        ProjectMember.objects.bulk_create([ProjectMember(project=project, worker=worker) for worker in workers])
+        member_ids = {worker.pk for worker in workers}
+        if user.pk not in member_ids:
+            ProjectMember.objects.create(project=project, worker=user, project_role="RESPONSABLE")
+            member_ids.add(user.pk)
+        ProjectMember.objects.bulk_create([ProjectMember(project=project, worker=worker) for worker in workers if worker.pk != user.pk])
         ProjectTeam.objects.bulk_create([ProjectTeam(project=project, team_id=pk) for pk in team_ids])
         if "initial_task_states" in data:
             resolved, _ = resolve_states(project, [{**state, "code": f"draft_{index}"} for index, state in enumerate(data["initial_task_states"])])
@@ -195,9 +199,9 @@ def set_project_contribution(user, project_id, enabled):
     with audit_actor(user), transaction.atomic():
         project = project_for_user(user, project_id, lock=True)
         editable_project(project)
-        project.worker_create = project.worker_state = enabled
+        project.worker_edit = project.worker_create = project.worker_state = enabled
         project.updated_at = timezone.now()
-        project.save(update_fields=["worker_create", "worker_state", "updated_at"])
+        project.save(update_fields=["worker_edit", "worker_create", "worker_state", "updated_at"])
     return project
 
 
@@ -225,6 +229,7 @@ def update_project(user, project_id, data):
                 raise ValidationError({"end_date": "La fecha final no puede ser anterior al inicio"})
             project.end_date = end_date
         if "worker_contribute" in data:
+            project.worker_edit = data["worker_contribute"]
             project.worker_create = data["worker_contribute"]
             project.worker_state = data["worker_contribute"]
         project.updated_at = timezone.now()
