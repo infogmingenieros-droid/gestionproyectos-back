@@ -83,6 +83,7 @@ class PasswordSerializer(TokenSerializer):
 
 class AccountListQuerySerializer(ListQuerySerializer):
     active = serializers.BooleanField(required=False)
+    status = serializers.ChoiceField(choices=("active", "pending_activation", "inactive"), required=False)
 
 
 class MeUpdateSerializer(StrictSerializer):

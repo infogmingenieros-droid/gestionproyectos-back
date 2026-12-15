@@ -15,7 +15,7 @@ from apps.workers.models import ROLES, Worker, WorkerArea
 from apps.workers.services.areas import area_summary, authorized_areas
 
 from ..mail import DeliveryError, send_link
-from ..models import AuthToken, Invitation
+from ..models import AuthToken, Invitation, RecoveryRequest
 from ..audit import record_auth_event
 from ..security import consume_send_quota
 from ..serializers import PasswordSerializer
@@ -36,6 +36,11 @@ class InvitationDeliveryError(APIException):
     )
 
 
+class RecoveryDeliveryError(APIException):
+    status_code = 503
+    default_detail = "No se pudo enviar el correo de recuperación. Intenta nuevamente más tarde."
+
+
 INVITATION_FAILED_DETAIL = (
     "La cuenta quedó pendiente: el proveedor de correo rechazó el envío. "
     "Reenvía desde Cuentas y accesos; si persiste, revisa el remitente configurado."
@@ -44,6 +49,7 @@ INVITATION_UNCONFIRMED_DETAIL = (
     "La cuenta quedó pendiente: no se confirmó el envío del correo. "
     "Espera un momento y reenvía desde Cuentas y accesos."
 )
+RESET_LINK_DETAIL = "Se envió el enlace de recuperación a tu correo."
 
 
 def email_digest(email):
@@ -91,7 +97,7 @@ def register_account(data, actor):
 def deliver_invitation(user_id, actor):
     with transaction.atomic():
         user = Worker.objects.select_for_update().filter(pk=user_id).first()
-        if user is None or user.active or not user.email or not user.global_role:
+        if user is None or user.active or user.has_usable_password() or not user.email or not user.global_role:
             raise ValidationError({"detail": "La cuenta pendiente no está disponible"})
         if not authorized_areas(user).exists():
             raise ValidationError({"detail": "La cuenta no tiene áreas activas disponibles"})
@@ -153,6 +159,39 @@ def deliver_invitation(user_id, actor):
     }
 
 
+def request_password_reset(email):
+    consume_send_quota("recovery", email)
+    with transaction.atomic():
+        user = (
+            Worker.objects.select_related("area")
+            .select_for_update()
+            .filter(email__iexact=email)
+            .first()
+        )
+        if not user:
+            raise ValidationError({"detail": "No existe una cuenta registrada con ese correo."})
+        if not user.active:
+            raise ValidationError(
+                {"detail": "La cuenta aún no está activa. Actívala desde tu invitación o contacta al administrador."}
+            )
+        if not account_eligible(user):
+            raise ValidationError(
+                {"detail": "La cuenta no está habilitada para restablecer la contraseña. Contacta al administrador."}
+            )
+        expires_at = timezone.now() + timedelta(hours=settings.AUTH_LINK_HOURS)
+        token = issue_stored(user, "reset", expires_at, revoke_previous=True)
+        record = AuthToken.objects.get(digest=digest_token(token))
+    try:
+        send_link(user.email, user.first_names, "reset", token)
+    except DeliveryError:
+        AuthToken.objects.filter(pk=record.pk).update(consumed_at=timezone.now())
+        record_auth_event("recovery_reset_failed", account_id=user.pk)
+        raise RecoveryDeliveryError from None
+    RecoveryRequest.objects.create(user=user)
+    record_auth_event("recovery_reset_issued", account_id=user.pk)
+    return {"detail": RESET_LINK_DETAIL}
+
+
 def link_account(token, purpose):
     record = inspect_stored(token, purpose)
     user = record.user
@@ -207,4 +246,7 @@ def complete_password(data, purpose):
             user.active = True
             fields.append("active")
         user.save(update_fields=fields)
+        if purpose == "reset":
+            RecoveryRequest.objects.filter(user=user, resolved_at__isnull=True).update(resolved_at=timezone.now())
+            record_auth_event("recovery_reset_completed", account_id=user.pk)
         AuthToken.objects.filter(user=user, consumed_at__isnull=True).update(consumed_at=timezone.now())

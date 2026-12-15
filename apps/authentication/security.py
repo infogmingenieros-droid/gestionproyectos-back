@@ -116,7 +116,13 @@ def clear_throttle(email, scope):
 
 
 def unlock_account(email):
-    clear_throttle(email, "login")
+    if not email:
+        return False
+    deleted, _ = AuthThrottle.objects.filter(
+        pk=_throttle_key(email, "login"),
+        blocked_until__gt=timezone.now(),
+    ).delete()
+    return deleted > 0
 
 
 def consume_send_quota(scope, account):

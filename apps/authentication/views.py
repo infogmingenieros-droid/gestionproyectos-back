@@ -1,5 +1,3 @@
-from datetime import timedelta
-
 from django.conf import settings
 from django.db import transaction
 from django.http import JsonResponse
@@ -18,13 +16,11 @@ from apps.workers.models import Worker, WorkerArea
 from apps.workers.services.areas import area_summary
 
 from .audit import record_auth_event
-from .mail import DeliveryError, send_link
-from .models import AuthToken, RecoveryRequest
+from .models import AuthToken
 from .security import (
     IsAdministrator,
     check_throttle,
     clear_throttle,
-    consume_send_quota,
     record_failure,
     unlock_account,
 )
@@ -42,6 +38,7 @@ from .services.accounts import (
     deliver_invitation,
     link_details,
     register_account,
+    request_password_reset,
     validate_link_password,
 )
 from .services.eligibility import account_eligible
@@ -206,23 +203,7 @@ class RecoveryRequestView(APIView):
     def post(self, request):
         serializer = EmailSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        email = serializer.validated_data["email"]
-        consume_send_quota("recovery", email)
-        with transaction.atomic():
-            user = (
-                Worker.objects.select_related("area")
-                .select_for_update()
-                .filter(email__iexact=email)
-                .first()
-            )
-            if (
-                user
-                and eligible(user)
-                and not RecoveryRequest.objects.filter(user=user, resolved_at__isnull=True).exists()
-            ):
-                RecoveryRequest.objects.create(user=user)
-                record_auth_event("recovery_requested", account_id=user.pk)
-        return Response({"detail": "Si la cuenta existe, la solicitud será revisada por un administrador"})
+        return Response(request_password_reset(serializer.validated_data["email"]))
 
 
 class LinkPreviewView(APIView):
@@ -318,13 +299,17 @@ class AdminUnlockView(APIView):
                 {"detail": "La cuenta no existe o fue eliminada. Actualiza la lista e intenta de nuevo."},
                 status=404,
             )
-        unlock_account(user.email)
+        if not unlock_account(user.email):
+            return Response(
+                {"detail": "La cuenta no está bloqueada por intentos fallidos."},
+                status=409,
+            )
         record_auth_event(
             "account_unlocked",
             actor_id=request.user.pk,
             account_id=user.pk,
         )
-        return Response({"detail": "Cuenta desbloqueada. El usuario ya puede intentar iniciar sesión de nuevo."})
+        return Response({"detail": "Acceso desbloqueado. El usuario ya puede intentar iniciar sesión de nuevo."})
 
 
 class AdminRecoveryRequestsView(APIView):
@@ -334,39 +319,3 @@ class AdminRecoveryRequestsView(APIView):
         serializer = ListQuerySerializer(data=request.query_params.dict())
         serializer.is_valid(raise_exception=True)
         return Response(recovery_page(request.user, serializer.validated_data))
-
-
-class AdminIssueResetView(APIView):
-    permission_classes = [IsAdministrator]
-
-    def post(self, request, request_id):
-        with transaction.atomic():
-            entry = (
-                RecoveryRequest.objects.select_related("user", "user__area")
-                .select_for_update()
-                .filter(pk=request_id, resolved_at__isnull=True)
-                .first()
-            )
-            if not entry or not eligible(entry.user):
-                return Response({"detail": "Solicitud no disponible"}, status=404)
-            consume_send_quota("reset", entry.user_id)
-            expires_at = timezone.now() + timedelta(hours=settings.AUTH_LINK_HOURS)
-            token = issue_stored(entry.user, "reset", expires_at, revoke_previous=True)
-            try:
-                send_link(entry.user.email, entry.user.first_names, "reset", token)
-            except DeliveryError:
-                record_auth_event(
-                    "recovery_reset_failed",
-                    actor_id=request.user.pk,
-                    account_id=entry.user_id,
-                )
-                raise ValidationError({"detail": "No se pudo enviar el enlace"}) from None
-            entry.resolved_at = timezone.now()
-            entry.resolved_by = request.user
-            entry.save(update_fields=["resolved_at", "resolved_by"])
-        record_auth_event(
-            "recovery_reset_issued",
-            actor_id=request.user.pk,
-            account_id=entry.user_id,
-        )
-        return Response({"detail": "Enlace de restablecimiento enviado"})
