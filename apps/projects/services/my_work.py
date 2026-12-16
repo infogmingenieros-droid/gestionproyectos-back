@@ -178,24 +178,26 @@ def my_work_summary(user):
 
 def my_work_page(user, query):
     today = timezone.localdate()
-    tasks = assigned_tasks(user, primary_priorities=query.get("primary_priorities", False))
+    tasks = assigned_tasks(user)
     project_ids = list(tasks.values_list("project_id", flat=True).distinct())
     index = state_index(project_ids)
     categories = query.get("state_category")
     if categories:
         tasks = only_categories(tasks, index, project_ids, categories)
     due = query.get("due", "any")
-    if due in ("overdue", "today", "today_overdue", "week"):
-        if not categories:
-            tasks = without_finished(tasks, index, project_ids)
-        if due == "overdue":
-            tasks = tasks.filter(due_date__lt=today)
-        elif due == "today":
-            tasks = tasks.filter(due_date=today)
-        elif due == "today_overdue":
-            tasks = tasks.filter(due_date__lte=today)
-        else:
-            tasks = tasks.filter(due_date__gt=today, due_date__lte=today + timedelta(days=7))
+    primary_priorities = bool(query.get("primary_priorities", False))
+    if (primary_priorities or due in ("overdue", "today", "today_overdue", "week")) and not categories:
+        tasks = without_finished(tasks, index, project_ids)
+    if primary_priorities:
+        tasks = tasks.filter(priority__in=(1, 2))
+    if due == "overdue":
+        tasks = tasks.filter(due_date__lt=today)
+    elif due == "today":
+        tasks = tasks.filter(due_date=today)
+    elif due == "today_overdue":
+        tasks = tasks.filter(due_date__lte=today)
+    elif due == "week":
+        tasks = tasks.filter(due_date__gt=today, due_date__lte=today + timedelta(days=7))
     elif due == "none":
         tasks = tasks.filter(due_date__isnull=True)
     if "project_id" in query:
