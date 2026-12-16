@@ -223,6 +223,12 @@ def update_project(user, project_id, data):
             if area is None:
                 raise ValidationError({"area_ids": "Selecciona un área activa válida"})
             project.area = area
+        if "start_date" in data:
+            start_date = data["start_date"]
+            end_date = data.get("end_date", project.end_date)
+            if start_date is not None and end_date is not None and end_date < start_date:
+                raise ValidationError({"start_date": "La fecha inicial no puede ser posterior a la fecha final"})
+            project.start_date = start_date
         if "end_date" in data:
             end_date = data["end_date"]
             if end_date is not None and project.start_date and end_date < project.start_date:
