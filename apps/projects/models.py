@@ -10,23 +10,9 @@ from apps.teams.models import Team
 from apps.workers.models import Worker
 
 
-class ProjectType(models.Model):
-    code = models.CharField(primary_key=True, max_length=30, db_column="codigo")
-    name = models.CharField(max_length=100, db_column="nombre")
-
-    class Meta:
-        managed = False
-        db_table = "tipo_proyecto"
-
-
-class ProjectState(models.Model):
-    code = models.CharField(primary_key=True, max_length=20, db_column="codigo")
-    name = models.CharField(max_length=70, db_column="nombre")
-    terminal = models.BooleanField(default=False)
-
-    class Meta:
-        managed = False
-        db_table = "estado_proyecto"
+PROJECT_STATES = ("PENDIENTE", "EN_CURSO", "COMPLETADO", "INCONCLUSO", "ARCHIVADO")
+OPEN_PROJECT_STATES = ("PENDIENTE", "EN_CURSO")
+CLOSED_PROJECT_STATES = ("COMPLETADO", "INCONCLUSO", "ARCHIVADO")
 
 
 class TaskState(models.Model):
@@ -57,18 +43,16 @@ class Project(models.Model):
     name = models.CharField(max_length=180, db_column="nombre")
     description = models.TextField(null=True, db_column="descripcion")
     area = models.ForeignKey(Area, db_column="area_id", on_delete=models.DO_NOTHING)
-    team = models.ForeignKey(Team, null=True, blank=True, db_column="equipo_id", on_delete=models.DO_NOTHING)
-    type_code = models.CharField(max_length=30, db_column="tipo_codigo")
-    state_code = models.CharField(max_length=20, default="PLANIFICADO", db_column="estado_codigo")
-    priority = models.PositiveSmallIntegerField(default=3, db_column="prioridad")
+    state_code = models.CharField(max_length=20, default="PENDIENTE", db_column="estado_codigo")
     start_date = models.DateField(null=True, db_column="fecha_inicio")
     end_date = models.DateField(null=True, db_column="fecha_fin")
-    confidential = models.BooleanField(default=False, db_column="confidencial")
-    archived = models.BooleanField(default=False, db_column="archivado")
     available = models.BooleanField(default=False, db_column="disponible_por_area")
     worker_edit = models.BooleanField(default=False, db_column="trabajador_edita_tareas")
     worker_state = models.BooleanField(default=False, db_column="trabajador_cambia_estado")
     worker_create = models.BooleanField(default=False, db_column="trabajador_crea_tareas")
+    created_by = models.ForeignKey(
+        Worker, db_column="creado_por", on_delete=models.DO_NOTHING, default=4, related_name="+"
+    )
     created_at = models.DateTimeField(default=timezone.now, db_column="creado_en")
     updated_at = models.DateTimeField(default=timezone.now, db_column="actualizado_en")
 

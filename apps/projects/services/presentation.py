@@ -1,7 +1,7 @@
 from collections import defaultdict
 from django.db.models import Q
 
-from ..models import ProjectMember, TaskActivity, TaskAssignee, TaskDependency, TaskLabel
+from ..models import CLOSED_PROJECT_STATES, ProjectMember, TaskActivity, TaskAssignee, TaskDependency, TaskLabel
 from .statuses import configured_states
 from .scheduling import dependency_contract, schedule_value
 
@@ -15,7 +15,7 @@ def task_snapshots(tasks, project, user, *, with_order=True):
     if with_order:
         tasks.sort(key=lambda task: (positions.get(task.pk) is None, positions.get(task.pk, 0), task.pk))
     admin = user.global_role == "ADMINISTRADOR"
-    terminal = project.state_code in ("FINALIZADO", "CANCELADO")
+    terminal = project.state_code in CLOSED_PROJECT_STATES
     manageable = admin and not terminal
     membership = (
         None

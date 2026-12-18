@@ -5,13 +5,16 @@ from rest_framework.exceptions import ValidationError
 
 from apps.workers.services.access import eligible_workers_in_outer_project_area
 
-from ..models import Project, ProjectMember, ProjectTeam
+from ..models import CLOSED_PROJECT_STATES, Project, ProjectMember, ProjectTeam
 from .access import project_for_user, require_admin
 from .audit import audit_actor
 
 
+LIFECYCLE_STATES = {"COMPLETADO": "concluded", "INCONCLUSO": "cancelled", "ARCHIVADO": "cancelled"}
+
+
 def editable_project(project):
-    if project.state_code in ("FINALIZADO", "CANCELADO"):
+    if project.state_code in CLOSED_PROJECT_STATES:
         raise ValidationError({"detail": "El proyecto está cerrado"})
 
 
@@ -35,10 +38,8 @@ def with_project_assignments(projects, user):
 def lifecycle_fields(project, user):
     if not hasattr(project, "effectively_assigned"):
         project = with_project_assignments(Project.objects.filter(pk=project.pk), user).get()
-    if project.state_code == "FINALIZADO":
-        state = "concluded"
-    elif project.state_code == "CANCELADO":
-        state = "cancelled"
+    if project.state_code in LIFECYCLE_STATES:
+        state = LIFECYCLE_STATES[project.state_code]
     elif project.effectively_assigned:
         state = "assigned"
     elif project.available:
@@ -53,14 +54,14 @@ def lifecycle_fields(project, user):
 
 def _conclude_project(user, project_id):
     project = project_for_user(user, project_id)
-    if project.state_code == "FINALIZADO":
+    if project.state_code == "COMPLETADO":
         return "concluded"
     editable_project(project)
     if not connection.get_autocommit():
         raise RuntimeError("El procedimiento de conclusión administra su propia transacción.")
     with audit_actor(user), connection.cursor() as cursor:
         try:
-            cursor.execute("CALL sp_cambiar_estado_proyecto(%s, 'FINALIZADO', NULL)", [project.pk])
+            cursor.execute("CALL sp_cambiar_estado_proyecto(%s, 'COMPLETADO')", [project.pk])
         except DatabaseError as exc:
             if not exc.args or exc.args[0] != 1644:
                 raise

@@ -10,7 +10,7 @@ from apps.organization.services.areas import active_area_ids
 from apps.workers.models import Worker
 from apps.workers.services.access import eligible_workers
 
-from ..models import Project, ProjectFavorite, ProjectMember, ProjectRequirement, ProjectState, ProjectTaskStatus, ProjectType, ProjectTeam
+from ..models import CLOSED_PROJECT_STATES, Project, ProjectFavorite, ProjectMember, ProjectRequirement, ProjectTaskStatus, ProjectTeam
 from .access import can_create_tasks, require_admin, supervises_project
 from .audit import audit_actor
 from .lifecycle import editable_project, lifecycle_fields
@@ -51,7 +51,7 @@ def project_snapshot(project, user, detailed=False, *, areas=None, create_tasks=
         "worker_state": project.worker_state,
         "worker_create": project.worker_create,
         "permissions": {
-            "manage": admin and project.state_code not in ("FINALIZADO", "CANCELADO"),
+            "manage": admin and project.state_code not in CLOSED_PROJECT_STATES,
             "create_tasks": can_create_tasks(user, project) if create_tasks is None else create_tasks,
             "assign_tasks": supervises_project(user, project) if assign_tasks is None else assign_tasks,
         },
@@ -97,7 +97,7 @@ def project_snapshots(projects, user):
             project,
             user,
             areas=[{"id": project.area_id, "name": project.area.name}],
-            create_tasks=project.state_code not in ("FINALIZADO", "CANCELADO")
+            create_tasks=project.state_code not in CLOSED_PROJECT_STATES
             and (
                 role == "ADMINISTRADOR"
                 or (
@@ -158,25 +158,18 @@ def create_project(user, data):
         workers = list(eligible_workers(areas).filter(pk__in=worker_ids))
         if len(workers) != len(worker_ids):
             raise ValidationError({"worker_ids": "Hay trabajadores no elegibles para el área seleccionada"})
-        if (
-            not ProjectType.objects.filter(pk="GENERAL").exists()
-            or not ProjectState.objects.filter(pk="PLANIFICADO", terminal=False).exists()
-        ):
-            raise ValidationError(
-                {"detail": "El catálogo necesario no está disponible. Revisa las migraciones pendientes"}
-            )
         project = Project.objects.create(
             code=f"GM-{uuid4().hex}",
             name=data["name"],
             description=data["description"],
             area_id=area_id,
-            type_code="GENERAL",
             start_date=start_date,
             end_date=end_date,
             available=data["mode"] == "available",
             worker_edit=data["worker_contribute"],
             worker_create=data["worker_contribute"],
             worker_state=data["worker_contribute"],
+            created_by=user,
             created_at=timezone.now(),
             updated_at=timezone.now(),
         )
@@ -243,6 +236,17 @@ def update_project(user, project_id, data):
     return project_snapshot(project, user, detailed=True)
 
 
+def archive_project(user, project_id):
+    from .access import project_for_user
+
+    require_admin(user)
+    with audit_actor(user), transaction.atomic():
+        project = project_for_user(user, project_id, lock=True)
+        project.state_code = "ARCHIVADO"
+        project.updated_at = timezone.now()
+        project.save(update_fields=["state_code", "updated_at"])
+
+
 def add_project_participants(user, project_id, data):
     from .teams import team_options
     require_admin(user)
@@ -289,7 +293,7 @@ def worker_candidates(area_ids, search):
         raise ValidationError({"area_ids": "Selecciona exactamente un área"})
     workers = list(eligible_workers(area_ids, search).order_by("last_names", "first_names")[:100])
     counts = dict(
-        ProjectMember.objects.filter(worker__in=workers, active=True, project__archived=False)
+        ProjectMember.objects.filter(worker__in=workers, active=True).exclude(project__state_code="ARCHIVADO")
         .values("worker_id")
         .annotate(total=Count("project_id", distinct=True))
         .values_list("worker_id", "total")

@@ -208,3 +208,22 @@ class ProjectContractTests(TestCase):
             403,
         )
         self.assertEqual(self.patch(project_id, {"start_date_typo": "2026-01-01"}).status_code, 400)
+
+    def delete(self, project_id, user=None):
+        return self.client.delete(f"/api/projects/{project_id}/", **self.auth(user or self.admin))
+
+    def test_delete_archives_the_project_and_hides_it_from_detail_and_list(self):
+        project_id = self.create().json()["id"]
+
+        self.assertEqual(self.delete(project_id, user=self.worker).status_code, 403)
+        self.assertFalse(Project.objects.get(pk=project_id).archived)
+
+        self.assertEqual(self.delete(project_id).status_code, 204)
+        self.assertTrue(Project.objects.get(pk=project_id).archived)
+        self.assertEqual(
+            self.client.get(f"/api/projects/{project_id}/", **self.auth(self.admin)).status_code,
+            404,
+        )
+        self.assertEqual(self.delete(project_id).status_code, 404)
+        listed = self.client.get("/api/projects/", **self.auth(self.admin)).json()
+        self.assertNotIn(project_id, [row["id"] for row in listed["results"]])

@@ -1,7 +1,7 @@
 from django.db import transaction
 from rest_framework.exceptions import NotFound, ValidationError
 
-from ..models import TaskStatusTemplate
+from ..models import CLOSED_PROJECT_STATES, TaskStatusTemplate
 from .access import project_for_user, require_admin
 from .audit import audit_actor
 from .state_categories import DEFAULT_TEMA_IDS
@@ -50,7 +50,7 @@ def save_template(user, project_id, data, template_id=None):
     require_admin(user)
     with audit_actor(user), transaction.atomic():
         project = project_for_user(user, project_id, lock=True)
-        if project.state_code in ("FINALIZADO", "CANCELADO"):
+        if project.state_code in CLOSED_PROJECT_STATES:
             raise ValidationError({"detail": "El proyecto está cerrado"})
         if data["name"].casefold() in {name.casefold() for name, _ in PRESETS.values()}:
             raise ValidationError({"name": "Usa un nombre distinto al de las plantillas preestablecidas"})

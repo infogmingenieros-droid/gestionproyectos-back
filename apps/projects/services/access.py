@@ -3,7 +3,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied
 
 from apps.authentication.services.eligibility import account_eligible
 from apps.workers.services.areas import authorized_areas
-from ..models import Project, ProjectFavorite, ProjectMember, ProjectTeam, Task, TaskAssignee
+from ..models import CLOSED_PROJECT_STATES, Project, ProjectFavorite, ProjectMember, ProjectTeam, Task, TaskAssignee
 
 
 def require_admin(user):
@@ -46,7 +46,7 @@ def can_supervise_project(user, area_id, *, is_member, project_role):
 
 
 def visible_projects(user, *, assigned_only=False):
-    projects = Project.objects.filter(archived=False)
+    projects = Project.objects.exclude(state_code="ARCHIVADO")
     if user.global_role == "ADMINISTRADOR":
         return projects
     if user.global_role != "TRABAJADOR":
@@ -65,7 +65,7 @@ def visible_projects(user, *, assigned_only=False):
     access = Q(is_member=True) | Q(is_team_member=True)
     if not assigned_only:
         projects = projects.alias(revoked_member=Exists(members.filter(active=False)))
-        access |= Q(available=True, confidential=False, revoked_member=False)
+        access |= Q(available=True, revoked_member=False)
     return projects.filter(access)
 
 
@@ -127,7 +127,7 @@ def require_task_permission(user, project, task, permission):
 
 
 def can_create_tasks(user, project):
-    if project.state_code in ("FINALIZADO", "CANCELADO"):
+    if project.state_code in CLOSED_PROJECT_STATES:
         return False
     if user.global_role == "ADMINISTRADOR":
         return True

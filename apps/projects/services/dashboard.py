@@ -147,7 +147,7 @@ def history(tasks, completed, start, end):
 
 def dashboard_statistics(user, params):
     now = timezone.localtime(timezone.now(), CALENDAR_ZONE)
-    projects = visible_projects(user).exclude(state_code="CANCELADO")
+    projects = visible_projects(user).exclude(state_code="INCONCLUSO")
     for field in ("project_id", "area_id"):
         if field in params:
             projects = projects.filter(**{"pk" if field == "project_id" else field: params[field]})
@@ -157,7 +157,7 @@ def dashboard_statistics(user, params):
         tasks = assigned_to(tasks, params["responsible_id"])
         projects = projects.filter(pk__in=tasks.values("project_id"))
     terminal = TaskState.objects.filter(terminal=True).values("code")
-    open_tasks = tasks.exclude(state_code__in=terminal).exclude(project__state_code="FINALIZADO")
+    open_tasks = tasks.exclude(state_code__in=terminal).exclude(project__state_code="COMPLETADO")
     completed = tasks.filter(state_code__in=terminal).exclude(state_code="CANCELADA")
     project_rows, progress, progress_count = portfolio(projects, tasks)
     kpis, attention = operational(open_tasks, permitted, now)

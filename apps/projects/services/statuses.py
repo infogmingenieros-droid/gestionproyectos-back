@@ -7,7 +7,7 @@ from django.db.models import Count
 from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
 
-from ..models import ProjectTaskStatus, Task, TaskState, TaskStateDefinition, TaskTransition, Tema
+from ..models import CLOSED_PROJECT_STATES, ProjectTaskStatus, Task, TaskState, TaskStateDefinition, TaskTransition, Tema
 from .access import project_for_user, require_admin
 from .audit import audit_actor, record_activity
 from .state_categories import CATEGORIES, DEFAULT_TEMA_IDS, LEGACY_CATEGORIES, LEGACY_TEMA_IDS, definition_rules
@@ -70,7 +70,7 @@ def status_configuration(project, user, *, full=True):
     usage = dict(Task.objects.filter(project=project).values("state_code").annotate(total=Count("id"))
                  .values_list("state_code", "total")) if full and admin else {}
     return {"template": template, "states": states, "available_states": catalog, "revision": revision,
-            "usage": usage, "can_configure": admin and project.state_code not in ("FINALIZADO", "CANCELADO")}
+            "usage": usage, "can_configure": admin and project.state_code not in CLOSED_PROJECT_STATES}
 
 
 def require_configured_state(project, code):
@@ -187,7 +187,7 @@ def configure_task_states(user, project_id, data):
     require_admin(user)
     with audit_actor(user), transaction.atomic():
         project = project_for_user(user, project_id, lock=True)
-        if project.state_code in ("FINALIZADO", "CANCELADO"):
+        if project.state_code in CLOSED_PROJECT_STATES:
             raise ValidationError({"detail": "No se puede configurar un proyecto cerrado"})
         previous = status_configuration(project, user)
         if data["revision"] != previous["revision"]:

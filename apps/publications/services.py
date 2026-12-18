@@ -4,7 +4,7 @@ from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from apps.organization.models import Specialty
-from apps.projects.models import Project, ProjectMember, ProjectState
+from apps.projects.models import CLOSED_PROJECT_STATES, OPEN_PROJECT_STATES, Project, ProjectMember
 from apps.projects.services.access import require_admin
 from apps.workers.services.areas import authorized_areas
 from apps.projects.services.audit import audit_actor
@@ -18,7 +18,6 @@ TRANSITIONS = {
     PublicationState.CLOSED: set(),
     PublicationState.CANCELLED: set(),
 }
-CLOSED_PROJECT_STATES = ("FINALIZADO", "CANCELADO")
 
 
 def _base_queryset():
@@ -75,8 +74,7 @@ def publication_queryset(user):
         ),
     ).filter(
         project__area_id__in=authorized_areas(user).values("pk"),
-        project__archived=False,
-        project__state_code__in=ProjectState.objects.filter(terminal=False).values("pk"),
+        project__state_code__in=OPEN_PROJECT_STATES,
         state=PublicationState.OPEN,
         opening_date__lte=today,
         closing_date__gte=today,
@@ -120,10 +118,8 @@ def list_publications(user, params):
 
 
 def publication_catalog(user):
-    terminal = ProjectState.objects.filter(terminal=True).values("pk")
     projects = list(
-        Project.objects.filter(archived=False)
-        .exclude(state_code__in=terminal)
+        Project.objects.filter(state_code__in=OPEN_PROJECT_STATES)
         .order_by("name")
         .values("id", "code", "name")
     )
@@ -139,7 +135,7 @@ def publication_snapshot(publication, user):
     occupied = _occupied_count(publication)
     project = publication.project
     admin = user.global_role == "ADMINISTRADOR"
-    project_open = not project.archived and project.state_code not in CLOSED_PROJECT_STATES
+    project_open = project.state_code not in CLOSED_PROJECT_STATES
     editable = admin and project_open and publication.state in (PublicationState.DRAFT, PublicationState.OPEN)
     allowed_states = set(TRANSITIONS.get(publication.state, set())) if admin else set()
     if not project_open:
@@ -286,9 +282,9 @@ def _project_for_management(project_id, lock=False):
     project = queryset.filter(pk=project_id).first()
     if project is None:
         raise ValidationError({"project_id": "El proyecto no existe"})
-    if project.archived:
+    if project.state_code == "ARCHIVADO":
         raise ValidationError({"project_id": "El proyecto está archivado"})
-    if ProjectState.objects.filter(pk=project.state_code, terminal=True).exists():
+    if project.state_code in CLOSED_PROJECT_STATES:
         raise ValidationError({"project_id": "El proyecto está cerrado y no admite publicaciones"})
     return project
 
@@ -344,8 +340,7 @@ def apply_publication(user, publication_id):
     if not ProjectPublication.objects.filter(
         pk=publication_id,
         project__area_id__in=authorized_areas(worker).values("pk"),
-        project__archived=False,
-        project__state_code__in=ProjectState.objects.filter(terminal=False).values("pk"),
+        project__state_code__in=OPEN_PROJECT_STATES,
     ).exists():
         raise NotFound("Publicación no disponible")
 
@@ -358,7 +353,7 @@ def apply_publication(user, publication_id):
             .filter(pk=publication_id)
             .first()
         )
-        if publication is None or publication.project.archived or publication.project.state_code in CLOSED_PROJECT_STATES:
+        if publication is None or publication.project.state_code in CLOSED_PROJECT_STATES:
             raise NotFound("Publicación no disponible")
         if publication.state != PublicationState.OPEN:
             raise ValidationError({"detail": "La convocatoria ya está cerrada."})
