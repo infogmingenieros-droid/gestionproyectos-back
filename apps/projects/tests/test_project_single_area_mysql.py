@@ -171,7 +171,7 @@ class ProjectSingleAreaMySQLTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "inconsistencies") as error:
                     self.apply()
                 self.assertIn(str(project.pk), str(error.exception))
-                self.assertIn(project.code, str(error.exception))
+                self.assertIn(project.name, str(error.exception))
                 self.assert_preflight_preserved(project)
                 with connection.cursor() as cursor:
                     cursor.execute("SELECT COUNT(*) FROM proyecto_area WHERE proyecto_id=%s", [project.pk])

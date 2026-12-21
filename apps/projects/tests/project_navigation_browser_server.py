@@ -33,7 +33,7 @@ def run():
         if action not in ("rename", "archive"):
             raise RuntimeError("Unsupported QA action")
         with transaction.atomic():
-            project = Project.objects.select_for_update().get(pk=identifier, code="NAV-OLD")
+            project = Project.objects.select_for_update().get(pk=identifier)
             if action == "rename":
                 project.name = "Proyecto renombrado QA"
                 project.save(update_fields=["name"])
@@ -57,22 +57,22 @@ def run():
     WorkerArea.objects.create(worker=fixture.worker.worker, area=area)
     WorkerArea.objects.create(worker=fixture.worker.worker, area=old_area)
     WorkerArea.objects.create(worker=fixture.outsider.worker, area=fixture.other_area)
-    old = Project.objects.create(code="NAV-OLD", name="Proyecto antiguo QA", area=old_area,
+    old = Project.objects.create(name="Proyecto antiguo QA", area=old_area,
         type_code="GENERAL", start_date=fixture.today, available=False)
     ProjectMember.objects.create(project=old, worker=fixture.worker.worker)
-    Project.objects.bulk_create([Project(code=f"NAV-MAIN-{i}", name=f"Proyecto QA {i:03}", area=area,
+    Project.objects.bulk_create([Project(name=f"Proyecto QA {i:03}", area=area,
         type_code="GENERAL", start_date=fixture.today, available=True, worker_create=True) for i in range(235)])
-    main = list(Project.objects.filter(code__startswith="NAV-MAIN-").order_by("pk"))
+    main = list(Project.objects.filter(name__startswith="Proyecto QA").order_by("pk"))
     ProjectMember.objects.bulk_create([ProjectMember(project=project, worker=fixture.worker.worker) for project in main[:-2]])
     extras = []
     for i in range(32):
         extra = Area.objects.create(code=f"NAV_EXTRA_{i}", name=f"Área técnica QA {i:02}", active=True)
         WorkerArea.objects.create(worker=fixture.outsider.worker, area=extra)
-        project = Project.objects.create(code=f"NAV-EXTRA-{i}", name=f"Proyecto técnico QA {i:02}", area=extra,
+        project = Project.objects.create(name=f"Proyecto técnico QA {i:02}", area=extra,
             type_code="GENERAL", start_date=fixture.today, available=False)
         ProjectMember.objects.create(project=project, worker=fixture.outsider.worker)
         extras.append({"area_id": extra.pk, "area_name": extra.name, "project_id": project.pk})
-    hidden = Project.objects.create(code="NAV-HIDDEN", name="Proyecto restringido QA", area=fixture.other_area,
+    hidden = Project.objects.create(name="Proyecto restringido QA", area=fixture.other_area,
         type_code="GENERAL", start_date=fixture.today, available=False)
     ProjectMember.objects.create(project=hidden, worker=fixture.outsider.worker)
     credentials = {}

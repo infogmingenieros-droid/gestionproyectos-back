@@ -39,7 +39,6 @@ class TaskTransition(models.Model):
 
 class Project(models.Model):
     id = models.BigAutoField(primary_key=True)
-    code = models.CharField(max_length=40, unique=True, db_column="codigo")
     name = models.CharField(max_length=180, db_column="nombre")
     description = models.TextField(null=True, db_column="descripcion")
     area = models.ForeignKey(Area, db_column="area_id", on_delete=models.DO_NOTHING)

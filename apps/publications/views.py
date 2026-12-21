@@ -9,7 +9,7 @@ from .serializers import (
 from .services import (
     create_publication,
     list_publications,
-    publication_catalog,
+    publication_options,
     publication_for_user,
     apply_publication,
     publication_snapshot,
@@ -32,9 +32,9 @@ class PublicationApiView(APIView):
         return super().handle_exception(error)
 
 
-class PublicationCatalogView(PublicationApiView):
+class PublicationOptionsView(PublicationApiView):
     def get(self, request):
-        return Response(publication_catalog(request.user))
+        return Response(publication_options(request.user))
 
 
 class PublicationListView(PublicationApiView):

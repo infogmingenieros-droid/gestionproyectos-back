@@ -77,7 +77,6 @@ class PerformanceRegressionTests(unittest.TestCase):
 
     def project(self, number=0, **changes):
         return Project.objects.create(
-            code=f"PERF-{number}",
             name=f"Proyecto {number}",
             area=self.fixture.area,
             type_code="GENERAL",

@@ -58,7 +58,7 @@ class ProjectStateTests(unittest.TestCase):
         self.area = Area.objects.create(name="Pruebas", code="QA", active=True)
         self.admin = Worker.objects.create(code="A", rol="ADMINISTRADOR", area=self.area)
         self.worker = Worker.objects.create(code="B", rol="TRABAJADOR", area=self.area)
-        self.project = Project.objects.create(area=self.area, created_by=self.admin, name="Proyecto", code="QA")
+        self.project = Project.objects.create(area=self.area, created_by=self.admin, name="Proyecto")
         ProjectMember.objects.create(project=self.project, worker=self.admin, project_role="RESPONSABLE")
         ProjectMember.objects.create(project=self.project, worker=self.worker)
         today = timezone.localdate()
@@ -83,6 +83,30 @@ class ProjectStateTests(unittest.TestCase):
             change_project_state(self.admin, self.project.pk, "EN_CURSO")
         self.project.refresh_from_db()
         self.assertEqual(self.project.state_code, "COMPLETADO")
+
+    def test_reopening_checks_reservations_and_responsible_without_changing_tasks(self):
+        self.project.state_code = "COMPLETADO"
+        self.project.save(update_fields=["state_code"])
+        task = Task.objects.create(project=self.project, name="Final", state_code="COMPLETADA")
+        today = timezone.localdate()
+        reservation = PublicationAssignment.objects.create(
+            project=self.project, publication=self.notice, worker=self.worker,
+            start_date=today, end_date=today, weekly_hours=10,
+        )
+        with self.assertRaisesRegex(ValidationError, "reservas"):
+            reopen_project(self.admin, self.project.pk, self.area.pk)
+        reservation.cancelled = True
+        reservation.save(update_fields=["cancelled"])
+        responsible = ProjectMember.objects.filter(project=self.project, worker=self.admin)
+        responsible.update(active=False)
+        with self.assertRaisesRegex(ValidationError, "responsable"):
+            reopen_project(self.admin, self.project.pk, self.area.pk)
+        responsible.update(active=True)
+        reopen_project(self.admin, self.project.pk, self.area.pk)
+        self.project.refresh_from_db()
+        task.refresh_from_db()
+        self.assertEqual(self.project.state_code, "EN_CURSO")
+        self.assertEqual(task.state_code, "COMPLETADA")
 
     def test_publication_only_until_start(self):
         self.assertEqual(self.listing(self.admin), [])
@@ -132,7 +156,7 @@ class ProjectStateTests(unittest.TestCase):
             start_project(self.project)
         self.assertEqual(len(queries), 0)
         Project.objects.bulk_create([
-            Project(code=f"P{i}", area=self.area, created_by=self.admin, name="Prueba") for i in range(12)
+            Project(area=self.area, created_by=self.admin, name=f"Prueba {i}") for i in range(12)
         ])
         with CaptureQueriesContext(connection) as queries:
             self.assertEqual(len(self.listing(self.admin)), 13)

@@ -1,14 +1,16 @@
-from django.db import DatabaseError, connection, transaction
+from django.db import connection, transaction
 from django.db.models import Case, CharField, Exists, F, OuterRef, Q, Value, When
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.publications.models import PublicationAssignment
 from apps.publications.services import open_publications
 from apps.workers.services.access import eligible_workers_in_outer_project_area
 
 from ..models import CLOSED_PROJECT_STATES, Project, ProjectMember, ProjectTeam, Task
 from .access import project_for_user, require_admin
 from .audit import audit_actor
+from .state_categories import task_category_rules
 
 LIFECYCLE_STATES = {"COMPLETADO": "concluded", "INCONCLUSO": "cancelled", "ARCHIVADO": "cancelled"}
 
@@ -79,73 +81,120 @@ def start_project(project):
         _save_state(project, "EN_CURSO")
 
 
+def _require_responsible(project):
+    if not ProjectMember.objects.select_for_update().filter(
+        project=project, active=True, project_role="RESPONSABLE", worker__active=True,
+    ).exists():
+        raise ValidationError({"state_code": "El proyecto requiere un responsable activo."})
+
+
 def change_project_state(user, project_id, target):
     require_admin(user)
-    if target != "COMPLETADO":
-        with audit_actor(user), transaction.atomic():
-            project = project_for_user(user, project_id, lock=True)
-            editable_project(project)
-            if target == "PENDIENTE":
-                if Task.objects.filter(project=project).exists():
-                    raise ValidationError({"state_code": "Un proyecto con tareas debe permanecer en curso."})
-                if not open_publications().filter(project=project).exists():
-                    raise ValidationError({"state_code": "Primero abre una convocatoria en Publicaciones."})
-            if project.state_code == target:
-                return project
-            if target not in ("PENDIENTE", "EN_CURSO"):
-                raise ValidationError({"state_code": "Estado de proyecto no válido."})
-            if target == "EN_CURSO" and not ProjectMember.objects.select_for_update().filter(
-                project=project, active=True, project_role="RESPONSABLE", worker__active=True,
-            ).exists():
-                raise ValidationError({"state_code": "Para iniciar el proyecto necesitas un responsable activo."})
+    if target == "COMPLETADO":
+        return _conclude_project(user, project_id, allow_existing_work=True)
+    with audit_actor(user), transaction.atomic():
+        project = project_for_user(user, project_id, lock=True)
+        editable_project(project)
+        if target == "PENDIENTE":
+            if Task.objects.filter(project=project).exists():
+                raise ValidationError({"state_code": "Un proyecto con tareas debe permanecer en curso."})
+            if not open_publications().filter(project=project).exists():
+                raise ValidationError({"state_code": "Primero abre una convocatoria en Publicaciones."})
+        elif target != "EN_CURSO":
+            raise ValidationError({"state_code": "Estado de proyecto no válido."})
+        if project.state_code != target:
+            if target == "EN_CURSO":
+                _require_responsible(project)
             _save_state(project, target)
-            return project
-
-    project = project_for_user(user, project_id)
-    if project.state_code == "COMPLETADO":
         return project
-    editable_project(project)
-    if not connection.get_autocommit():
-        raise RuntimeError("El procedimiento de conclusión administra su propia transacción.")
-    if project.state_code == "PENDIENTE":
-        with audit_actor(user), transaction.atomic():
-            project = project_for_user(user, project_id, lock=True)
-            editable_project(project)
-            if not Task.objects.filter(project=project).exists():
-                raise ValidationError({"lifecycle_state": "El proyecto debe tener tareas antes de concluirlo."})
-            start_project(project)
-    return _transition_project(user, project, target)
 
 
 def reopen_project(user, project_id, area_id):
     require_admin(user)
-    project = project_for_user(user, project_id)
-    if project.area_id != area_id:
-        raise ValidationError({"area_id": "El proyecto no pertenece al área seleccionada."})
-    if project.state_code != "COMPLETADO":
-        raise ValidationError({"state_code": "Solo puedes reabrir un proyecto concluido."})
-    return _transition_project(user, project, "EN_CURSO")
+    with audit_actor(user), transaction.atomic():
+        project = project_for_user(user, project_id, lock=True)
+        if project.area_id != area_id:
+            raise ValidationError({"area_id": "El proyecto no pertenece al área seleccionada."})
+        if project.state_code != "COMPLETADO":
+            raise ValidationError({"state_code": "Solo puedes reabrir un proyecto concluido."})
+        _require_responsible(project)
+        if PublicationAssignment.objects.select_for_update().filter(
+            project=project, cancelled=False, end_date__gte=timezone.localdate(),
+        ).exists():
+            raise ValidationError({"state_code": "Anule las reservas vigentes o futuras antes de reabrir el proyecto."})
+        _save_state(project, "EN_CURSO")
+        return project
 
 
-def _transition_project(user, project, target):
-    if not connection.get_autocommit():
-        raise RuntimeError("El procedimiento de estado administra su propia transacción.")
-    with audit_actor(user), connection.cursor() as cursor:
-        try:
-            cursor.execute("CALL sp_cambiar_estado_proyecto(%s, %s)", [project.pk, target])
-        except DatabaseError as exc:
-            if not exc.args or exc.args[0] != 1644:
-                raise
-            raise ValidationError({"lifecycle_state": exc.args[1]}) from exc
-    project.state_code = target
-    return project
+def _project_has_open_tasks(project):
+    categories = task_category_rules(project)
+    return any(
+        categories.get(code, "active") != "closed"
+        for code in Task.objects.filter(project_id=project.pk).values_list("state_code", flat=True)
+    )
+
+
+def _project_has_completed_leaf(project):
+    children = Task.objects.filter(parent_id=OuterRef("pk"))
+    return (
+        Task.objects.filter(project_id=project.pk)
+        .exclude(state_code="CANCELADA")
+        .filter(~Exists(children))
+        .exists()
+    )
+
+
+def _project_has_pending_required_deliverable(project_id):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            '''
+            SELECT 1
+            FROM v_estado_entregable
+            WHERE proyecto_id = %s AND obligatorio = 1 AND estado_revision <> 'APROBADO'
+            LIMIT 1
+            ''',
+            [project_id],
+        )
+        return cursor.fetchone() is not None
+
+
+def _validate_project_completion(project):
+    if project.state_code != "EN_CURSO":
+        raise ValidationError({"lifecycle_state": "Transicion de proyecto no permitida."})
+    if _project_has_open_tasks(project):
+        raise ValidationError(
+            {"lifecycle_state": "Todas las tareas y subtareas vigentes deben pertenecer a Cerrado."}
+        )
+    if not _project_has_completed_leaf(project):
+        raise ValidationError(
+            {"lifecycle_state": "El proyecto no tiene trabajo completado para justificar su finalizacion."}
+        )
+    if _project_has_pending_required_deliverable(project.pk):
+        raise ValidationError(
+            {"lifecycle_state": "Hay entregables obligatorios sin aprobar en su ultima version."}
+        )
+
+
+def _conclude_project(user, project_id, *, allow_existing_work=False):
+    with audit_actor(user), transaction.atomic():
+        project = project_for_user(user, project_id, lock=True)
+        if project.state_code == "COMPLETADO":
+            return project
+        editable_project(project)
+        if allow_existing_work and project.state_code == "PENDIENTE":
+            if not Task.objects.filter(project=project).exists():
+                raise ValidationError({"lifecycle_state": "El proyecto debe tener tareas antes de concluirlo."})
+            start_project(project)
+        _validate_project_completion(project)
+        _save_state(project, "COMPLETADO")
+        return project
 
 
 def set_project_lifecycle(user, project_id, target):
-    if target == "concluded":
-        change_project_state(user, project_id, "COMPLETADO")
-        return "concluded"
     require_admin(user)
+    if target == "concluded":
+        _conclude_project(user, project_id)
+        return "concluded"
     with audit_actor(user), transaction.atomic():
         project = project_for_user(user, project_id, lock=True)
         editable_project(project)

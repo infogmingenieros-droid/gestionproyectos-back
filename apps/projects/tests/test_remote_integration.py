@@ -102,7 +102,7 @@ class RemoteIntegrationTests(unittest.TestCase):
         self.assertEqual(self.send("patch", f"/api/publications/{opened.pk}/", {"title": "Denegado"}, "worker").status_code, 403)
         for role in ("worker", "outsider"):
             catalog = self.get("/api/publications/catalogs/", role)[0].json()["projects"]
-            self.assertEqual(catalog, [{"id": project.pk, "code": project.code, "name": project.name}])
+            self.assertEqual(catalog, [{"id": project.pk, "name": project.name}])
             self.assertEqual(self.get("/api/organization/specialties/", role)[0].status_code, 200)
 
     def test_open_project_by_availability_membership_or_team(self):

@@ -8,15 +8,15 @@ from apps.projects.models import Project, ProjectMember
 
 def seed_lists(fixture):
     projects = [
-        Project(code=f"PAGE-{index:03}", name=f"Proyecto QA {index:03}", description="Datos sintéticos de paginación",
+        Project(name=f"Proyecto QA {index:03}", description="Datos sintéticos de paginación",
                 area=fixture.area, type_code="GENERAL", start_date=fixture.today, available=True, worker_create=True)
         for index in range(235)
     ]
     Project.objects.bulk_create(projects)
-    projects = list(Project.objects.filter(code__startswith="PAGE-").order_by("pk"))
+    projects = list(Project.objects.filter(name__startswith="Proyecto QA").order_by("pk"))
     ProjectMember.objects.bulk_create([ProjectMember(project=project, worker=fixture.worker.worker) for project in projects])
     for index in range(5):
-        Project.objects.create(code=f"HIDDEN-{index}", name=f"Proyecto fuera de ámbito QA {index}",
+        Project.objects.create(name=f"Proyecto fuera de ámbito QA {index}",
                                area=fixture.other_area, type_code="GENERAL", start_date=fixture.today, available=False)
     people = []
     for index in range(76):
