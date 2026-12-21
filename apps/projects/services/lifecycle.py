@@ -1,13 +1,14 @@
-from django.db import DatabaseError, connection, transaction
+from django.db import connection, transaction
 from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from apps.workers.services.access import eligible_workers_in_outer_project_area
 
-from ..models import CLOSED_PROJECT_STATES, Project, ProjectMember, ProjectTeam
+from ..models import CLOSED_PROJECT_STATES, Project, ProjectMember, ProjectTeam, Task
 from .access import project_for_user, require_admin
 from .audit import audit_actor
+from .state_categories import task_category_rules
 
 
 LIFECYCLE_STATES = {"COMPLETADO": "concluded", "INCONCLUSO": "cancelled", "ARCHIVADO": "cancelled"}
@@ -52,20 +53,65 @@ def lifecycle_fields(project, user):
     }
 
 
+def _project_has_open_tasks(project):
+    categories = task_category_rules(project)
+    return any(
+        categories.get(code, "active") != "closed"
+        for code in Task.objects.filter(project_id=project.pk).values_list("state_code", flat=True)
+    )
+
+
+def _project_has_completed_leaf(project):
+    children = Task.objects.filter(parent_id=OuterRef("pk"))
+    return (
+        Task.objects.filter(project_id=project.pk)
+        .exclude(state_code="CANCELADA")
+        .filter(~Exists(children))
+        .exists()
+    )
+
+
+def _project_has_pending_required_deliverable(project_id):
+    with connection.cursor() as cursor:
+        cursor.execute(
+            '''
+            SELECT 1
+            FROM v_estado_entregable
+            WHERE proyecto_id = %s AND obligatorio = 1 AND estado_revision <> 'APROBADO'
+            LIMIT 1
+            ''',
+            [project_id],
+        )
+        return cursor.fetchone() is not None
+
+
+def _validate_project_completion(project):
+    if project.state_code != "EN_CURSO":
+        raise ValidationError({"lifecycle_state": "Transicion de proyecto no permitida."})
+    if _project_has_open_tasks(project):
+        raise ValidationError(
+            {"lifecycle_state": "Todas las tareas y subtareas vigentes deben pertenecer a Cerrado."}
+        )
+    if not _project_has_completed_leaf(project):
+        raise ValidationError(
+            {"lifecycle_state": "El proyecto no tiene trabajo completado para justificar su finalizacion."}
+        )
+    if _project_has_pending_required_deliverable(project.pk):
+        raise ValidationError(
+            {"lifecycle_state": "Hay entregables obligatorios sin aprobar en su ultima version."}
+        )
+
+
 def _conclude_project(user, project_id):
-    project = project_for_user(user, project_id)
-    if project.state_code == "COMPLETADO":
-        return "concluded"
-    editable_project(project)
-    if not connection.get_autocommit():
-        raise RuntimeError("El procedimiento de conclusión administra su propia transacción.")
-    with audit_actor(user), connection.cursor() as cursor:
-        try:
-            cursor.execute("CALL sp_cambiar_estado_proyecto(%s, 'COMPLETADO')", [project.pk])
-        except DatabaseError as exc:
-            if not exc.args or exc.args[0] != 1644:
-                raise
-            raise ValidationError({"lifecycle_state": exc.args[1]}) from exc
+    with audit_actor(user), transaction.atomic():
+        project = project_for_user(user, project_id, lock=True)
+        if project.state_code == "COMPLETADO":
+            return "concluded"
+        editable_project(project)
+        _validate_project_completion(project)
+        project.state_code = "COMPLETADO"
+        project.updated_at = timezone.now()
+        project.save(update_fields=["state_code", "updated_at"])
     return "concluded"
 
 

@@ -117,11 +117,11 @@ def list_publications(user, params):
     return list(queryset.order_by("-id")[:200])
 
 
-def publication_catalog(user):
+def publication_options(user):
     projects = list(
         Project.objects.filter(state_code__in=OPEN_PROJECT_STATES)
         .order_by("name")
-        .values("id", "code", "name")
+        .values("id", "name")
     )
     return {
         "states": [{"code": code, "name": name} for code, name in PublicationState.choices],
@@ -153,7 +153,7 @@ def publication_snapshot(publication, user):
             ).exists()
     return {
         "id": publication.pk,
-        "project": {"id": project.pk, "code": project.code, "name": project.name},
+        "project": {"id": project.pk, "name": project.name},
         "title": publication.title,
         "description": publication.description,
         "vacancies": publication.vacancies,

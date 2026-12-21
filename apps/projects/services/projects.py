@@ -1,5 +1,3 @@
-from uuid import uuid4
-
 from django.db import transaction
 from django.db.models import Count
 from django.utils import timezone
@@ -159,7 +157,6 @@ def create_project(user, data):
         if len(workers) != len(worker_ids):
             raise ValidationError({"worker_ids": "Hay trabajadores no elegibles para el área seleccionada"})
         project = Project.objects.create(
-            code=f"GM-{uuid4().hex}",
             name=data["name"],
             description=data["description"],
             area_id=area_id,

@@ -1,4 +1,4 @@
-from ..models import TaskStateDefinition
+from ..models import ProjectTaskStatus, TaskState, TaskStateDefinition
 
 
 CATEGORIES = ("not_started", "active", "done", "closed")
@@ -28,3 +28,24 @@ def transition_policy(source, target, rules, legacy):
     if source == target:
         return None
     return {"supervision_required": False, "reason_required": False}
+
+
+def task_category_rules(project):
+    configured = {
+        item["code"]: item["category"]
+        for item in ProjectTaskStatus.objects.filter(project=project).values("code", "category")
+    }
+    definitions = {
+        item["code"]: item["category"]
+        for item in TaskStateDefinition.objects.filter(project=project).values("code", "category")
+    }
+    terminal = dict(TaskState.objects.values_list("code", "terminal"))
+    result = {}
+    for code in set(configured) | set(definitions) | set(terminal):
+        if code in configured:
+            result[code] = configured[code]
+        elif code in definitions:
+            result[code] = definitions[code]
+        else:
+            result[code] = "closed" if terminal.get(code) else "active"
+    return result

@@ -121,7 +121,7 @@ class ListPaginationTests(unittest.TestCase):
     def test_insertions_and_removal_do_not_shift_the_traversal(self):
         first = self.get("projects/").json()
         initial = set(Project.objects.values_list("pk", flat=True))
-        newer = Project.objects.create(code="NEW-PAGE", name="Proyecto nuevo QA", area=self.fixture.area,
+        newer = Project.objects.create(name="Proyecto nuevo QA", area=self.fixture.area,
                                        type_code="GENERAL", start_date=self.fixture.today, available=True)
         Project.objects.filter(pk=first["results"][0]["id"]).update(archived=True)
         rows, final, _ = self.pages("projects/", {"cursor": first["next_cursor"]})
