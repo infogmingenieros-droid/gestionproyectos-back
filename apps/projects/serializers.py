@@ -17,6 +17,10 @@ class ProjectLifecycleSerializer(StrictSerializer):
     lifecycle_state = serializers.ChoiceField(choices=("available", "assigned", "concluded"))
 
 
+class ProjectReopenSerializer(StrictSerializer):
+    area_id = serializers.IntegerField(min_value=1)
+
+
 class ProjectFavoriteSerializer(StrictSerializer):
     is_favorite = serializers.BooleanField()
 

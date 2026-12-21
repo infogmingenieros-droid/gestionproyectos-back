@@ -25,7 +25,7 @@ from .tasks import editable_project, validate_dates
 
 
 def favorites(user):
-    projects = area_projects(visible_projects(user))
+    projects = area_projects(visible_projects(user)).exclude(state_code="COMPLETADO")
     project_rows = ProjectFavorite.objects.filter(user=user, project__in=projects).values_list(
         "added_at", "id", "project_id", "project__name"
     )

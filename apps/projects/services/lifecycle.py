@@ -114,9 +114,25 @@ def change_project_state(user, project_id, target):
             if not Task.objects.filter(project=project).exists():
                 raise ValidationError({"lifecycle_state": "El proyecto debe tener tareas antes de concluirlo."})
             start_project(project)
+    return _transition_project(user, project, target)
+
+
+def reopen_project(user, project_id, area_id):
+    require_admin(user)
+    project = project_for_user(user, project_id)
+    if project.area_id != area_id:
+        raise ValidationError({"area_id": "El proyecto no pertenece al área seleccionada."})
+    if project.state_code != "COMPLETADO":
+        raise ValidationError({"state_code": "Solo puedes reabrir un proyecto concluido."})
+    return _transition_project(user, project, "EN_CURSO")
+
+
+def _transition_project(user, project, target):
+    if not connection.get_autocommit():
+        raise RuntimeError("El procedimiento de estado administra su propia transacción.")
     with audit_actor(user), connection.cursor() as cursor:
         try:
-            cursor.execute("CALL sp_cambiar_estado_proyecto(%s, 'COMPLETADO')", [project.pk])
+            cursor.execute("CALL sp_cambiar_estado_proyecto(%s, %s)", [project.pk, target])
         except DatabaseError as exc:
             if not exc.args or exc.args[0] != 1644:
                 raise

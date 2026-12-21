@@ -18,7 +18,12 @@ from apps.workers.models import Worker, WorkerArea
 from ..models import Project, ProjectFavorite, ProjectMember, ProjectTeam, Task
 from ..services.access import project_for_user
 from ..services.dashboard import portfolio
-from ..services.lifecycle import area_projects, change_project_state, start_project
+from ..services.lifecycle import (
+    area_projects,
+    change_project_state,
+    reopen_project,
+    start_project,
+)
 from ..services.listings import project_queryset
 from ..services.projects import project_snapshots
 
@@ -64,6 +69,20 @@ class ProjectStateTests(unittest.TestCase):
 
     def listing(self, user):
         return project_snapshots(project_queryset(user, {"search": ""}), user)
+
+    def test_reopening_requires_admin_matching_area_and_dedicated_action(self):
+        with self.assertRaises(ValidationError):
+            reopen_project(self.admin, self.project.pk, self.area.pk)
+        self.project.state_code = "COMPLETADO"
+        self.project.save(update_fields=["state_code"])
+        with self.assertRaises(PermissionDenied):
+            reopen_project(self.worker, self.project.pk, self.area.pk)
+        with self.assertRaises(ValidationError):
+            reopen_project(self.admin, self.project.pk, self.area.pk + 1)
+        with self.assertRaises(ValidationError):
+            change_project_state(self.admin, self.project.pk, "EN_CURSO")
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.state_code, "COMPLETADO")
 
     def test_publication_only_until_start(self):
         self.assertEqual(self.listing(self.admin), [])
