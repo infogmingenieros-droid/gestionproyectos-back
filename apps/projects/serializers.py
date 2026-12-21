@@ -71,6 +71,7 @@ class ProjectCreateSerializer(StrictSerializer):
 
 
 class ProjectUpdateSerializer(StrictSerializer):
+    state_code = serializers.ChoiceField(choices=("PENDIENTE", "EN_CURSO", "COMPLETADO"), required=False)
     name = serializers.CharField(max_length=180, required=False, allow_blank=True)
     description = serializers.CharField(max_length=10000, required=False, allow_blank=True, allow_null=True)
     start_date = serializers.DateField(required=False, allow_null=True)
@@ -83,6 +84,11 @@ class ProjectUpdateSerializer(StrictSerializer):
         max_length=1,
         error_messages={"empty": "Selecciona un área", "max_length": "Selecciona exactamente un área"},
     )
+
+    def validate(self, attrs):
+        if "state_code" in attrs and len(attrs) > 1:
+            raise serializers.ValidationError({"state_code": "Guarda el estado por separado."})
+        return attrs
 
 
 def validate_labels(labels):

@@ -5,15 +5,27 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
-from ..models import ProjectFavorite, QuickTaskOperation, Task, TaskAssignee, TaskFavorite
-from .access import project_for_user, require_task_permission, task_for_user, visible_projects
+from ..models import (
+    ProjectFavorite,
+    QuickTaskOperation,
+    Task,
+    TaskAssignee,
+    TaskFavorite,
+)
+from .access import (
+    project_for_user,
+    require_task_permission,
+    task_for_user,
+    visible_projects,
+)
 from .audit import audit_actor, record_activity
+from .lifecycle import area_projects
 from .scheduling import SCHEDULE_FIELDS, validate_family, validate_incident
 from .tasks import editable_project, validate_dates
 
 
 def favorites(user):
-    projects = visible_projects(user)
+    projects = area_projects(visible_projects(user))
     project_rows = ProjectFavorite.objects.filter(user=user, project__in=projects).values_list(
         "added_at", "id", "project_id", "project__name"
     )
@@ -23,7 +35,7 @@ def favorites(user):
         tasks = tasks.filter(Q(task__responsible_id=user.pk) | Q(task_id__in=additional))
     rows = [(at, pk, project, None, name) for at, pk, project, name in project_rows]
     rows.extend(tasks.values_list("added_at", "id", "task__project_id", "task_id", "task__name"))
-    return [dict(project_id=p, task_id=t, name=name) for _, _, p, t, name in sorted(rows, key=lambda row: row[:2])]
+    return [{"project_id": p, "task_id": t, "name": name} for _, _, p, t, name in sorted(rows, key=lambda row: row[:2])]
 
 
 def set_task_favorite(user, project_id, task_id, enabled):
