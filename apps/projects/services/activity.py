@@ -11,8 +11,8 @@ from .statuses import configured_states
 
 
 def activity_values(task):
-    states = {state["code"]: state for state in configured_states(task.project)}
-    state = states.get(task.state_code, {"code": task.state_code, "name": task.state_code})
+    states = {state["id"]: state for state in configured_states(task.project)}
+    state = states.get(task.estado_id, {"code": task.state_code, "name": task.state_code})
     labels = list(TaskLabel.objects.filter(task=task).order_by("id").values("name", "kind", "specialty_id", "specialty__name"))
     for label in labels:
         current = label.pop("specialty__name")

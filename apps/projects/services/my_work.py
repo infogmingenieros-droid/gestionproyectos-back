@@ -1,22 +1,23 @@
-from collections import Counter, defaultdict
+from collections import Counter
 from datetime import date, timedelta
-from functools import reduce
-from operator import or_
 
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.pagination import cursor_page
 
-from ..models import ProjectTaskStatus, Task, TaskAssignee
+from ..models import ProyectoEstado, Task, TaskAssignee
 from .access import visible_projects
-from .state_categories import CATEGORIES
-from .statuses import catalog_states
+from .project_statuses import LEGACY_CATEGORY_MAP
 
 PRIORITY_NAMES = {1: "Urgente", 2: "Alta", 3: "Normal", 4: "Baja"}
-FINISHED_CATEGORIES = ("done", "closed")
+FINISHED_CATEGORIES = ("CERRADO",)
+COUNT_BUCKET_MAP = {
+    "NO_INICIADO": "not_started",
+    "ACTIVO": "active",
+    "CERRADO": "closed",
+}
 RECENT_LIMIT = 5
-_cached_state_index = {}
 
 
 def visible_project_ids(user):
@@ -33,67 +34,56 @@ def assigned_tasks(user):
 
 
 def detailed(tasks):
-    return tasks.select_related("project", "responsible").defer("description")
+    return tasks.select_related("project", "responsible", "estado").defer("description")
 
 
 def state_index(project_ids):
-    key = tuple(sorted(project_ids))
-    if key in _cached_state_index:
-        return _cached_state_index[key]
-    configured = defaultdict(dict)
-    rows = ProjectTaskStatus.objects.filter(project_id__in=project_ids).values(
-        "project_id", "code", "name", "category", "tema__id", "tema__color", "tema__icono"
+    if not project_ids:
+        return {}
+    rows = ProyectoEstado.objects.filter(project_id__in=project_ids).values(
+        "id", "nombre", "categoria", "color", "icono"
     )
-    for row in rows:
-        configured[row["project_id"]][row["code"]] = {
-            "name": row["name"],
-            "category": row["category"],
-            "tema": (
-                {"id": row["tema__id"], "color": row["tema__color"], "icono": row["tema__icono"]}
-                if row["tema__id"] is not None
-                else None
-            ),
+    return {
+        row["id"]: {
+            "id": row["id"],
+            "name": row["nombre"],
+            "category": row["categoria"],
+            "tema": {"id": row["id"], "color": row["color"], "icono": row["icono"]},
         }
-    fallback = {
-        state["code"]: {"name": state["name"], "category": state["category"], "tema": state.get("tema")}
-        for state in catalog_states()
+        for row in rows
     }
-    _cached_state_index[key] = (configured, fallback)
-    return configured, fallback
 
 
-def state_entry(index, project_id, code):
-    configured, fallback = index
-    return configured.get(project_id, fallback).get(code) or {"name": code, "category": None}
+def state_entry(index, estado_id, state_code):
+    return index.get(estado_id) or {"name": state_code, "category": None}
 
 
 def finished(entry):
     return entry["category"] in FINISHED_CATEGORIES
 
 
-def category_clauses(index, project_ids, categories):
-    configured, fallback = index
-    clauses = []
-    for project_id in project_ids:
-        states = configured.get(project_id, fallback)
-        codes = [code for code, state in states.items() if state["category"] in categories]
-        if codes:
-            clauses.append(Q(project_id=project_id, state_code__in=codes))
-    return clauses
+def normalize_requested_categories(categories):
+    normalized = set()
+    for category in categories:
+        mapped = LEGACY_CATEGORY_MAP.get(category)
+        if mapped:
+            normalized.add(mapped)
+    return normalized
 
 
-def only_categories(tasks, index, project_ids, categories):
-    clauses = category_clauses(index, project_ids, categories)
-    return tasks.filter(reduce(or_, clauses)) if clauses else tasks.none()
+def only_categories(tasks, index, categories):
+    target = normalize_requested_categories(categories)
+    estado_ids = [pk for pk, state in index.items() if state["category"] in target]
+    return tasks.filter(estado_id__in=estado_ids) if estado_ids else tasks.none()
 
 
-def without_finished(tasks, index, project_ids):
-    clauses = category_clauses(index, project_ids, FINISHED_CATEGORIES)
-    return tasks.exclude(reduce(or_, clauses)) if clauses else tasks
+def without_finished(tasks, index):
+    estado_ids = [pk for pk, state in index.items() if state["category"] in FINISHED_CATEGORIES]
+    return tasks.exclude(estado_id__in=estado_ids) if estado_ids else tasks
 
 
 def task_item(task, index, today):
-    entry = state_entry(index, task.project_id, task.state_code)
+    entry = state_entry(index, task.estado_id, task.state_code)
     due = task.due_date
     return {
         "id": task.pk,
@@ -132,19 +122,30 @@ def my_work_summary(user):
     today = timezone.localdate()
     week = today + timedelta(days=7)
     tasks = assigned_tasks(user)
-    rows = list(tasks.values("id", "project_id", "state_code", "priority", "due_date", "updated_at"))
+    rows = list(tasks.values("id", "project_id", "estado_id", "state_code", "priority", "due_date", "updated_at"))
     index = state_index(sorted({row["project_id"] for row in rows}))
-    counts = Counter({"total": len(rows), "overdue": 0, "due_today": 0, "due_week": 0})
-    counts.update({category: 0 for category in CATEGORIES})
+    counts = Counter(
+        {
+            "total": len(rows),
+            "overdue": 0,
+            "due_today": 0,
+            "due_week": 0,
+            "not_started": 0,
+            "active": 0,
+            "done": 0,
+            "closed": 0,
+        }
+    )
     priorities = [
         {"code": code, "name": name, "total": 0, "pending": 0} for code, name in PRIORITY_NAMES.items()
     ]
     enriched = []
     for row in rows:
-        entry = state_entry(index, row["project_id"], row["state_code"])
+        entry = state_entry(index, row["estado_id"], row["state_code"])
         pending = not finished(entry)
         due = row["due_date"]
-        counts[entry["category"] if entry["category"] in CATEGORIES else "not_started"] += 1
+        bucket_key = COUNT_BUCKET_MAP.get(entry["category"], "not_started")
+        counts[bucket_key] += 1
         if due is not None and pending:
             if due < today:
                 counts["overdue"] += 1
@@ -183,11 +184,11 @@ def my_work_page(user, query):
     index = state_index(project_ids)
     categories = query.get("state_category")
     if categories:
-        tasks = only_categories(tasks, index, project_ids, categories)
+        tasks = only_categories(tasks, index, categories)
     due = query.get("due", "any")
     primary_priorities = bool(query.get("primary_priorities", False))
     if (primary_priorities or due in ("overdue", "today", "today_overdue", "week")) and not categories:
-        tasks = without_finished(tasks, index, project_ids)
+        tasks = without_finished(tasks, index)
     if primary_priorities:
         tasks = tasks.filter(priority__in=(1, 2))
     if due == "overdue":
@@ -222,7 +223,7 @@ def my_work_upcoming(user, days, limit):
     index = state_index(project_ids)
     end = today + timedelta(days=days)
     rows = detailed(tasks).filter(due_date__lte=end).order_by("due_date", "priority", "pk")
-    pending = [task for task in rows if not finished(state_entry(index, task.project_id, task.state_code))]
+    pending = [task for task in rows if not finished(state_entry(index, task.estado_id, task.state_code))]
     return {
         "range": {"start": today.isoformat(), "end": end.isoformat()},
         "overdue": [task_item(task, index, today) for task in pending if task.due_date < today][:limit],
@@ -235,12 +236,12 @@ def my_work_priorities(user, priorities, limit):
     tasks = assigned_tasks(user)
     project_ids = list(tasks.values_list("project_id", flat=True).distinct())
     index = state_index(project_ids)
-    rows = list(tasks.values("id", "project_id", "state_code", "priority", "due_date"))
+    rows = list(tasks.values("id", "project_id", "estado_id", "state_code", "priority", "due_date"))
     candidates = [
         row
         for row in rows
         if row["priority"] in priorities
-        and not finished(state_entry(index, row["project_id"], row["state_code"]))
+        and not finished(state_entry(index, row["estado_id"], row["state_code"]))
     ]
     candidates.sort(key=lambda row: (row["priority"], row["due_date"] or date.max, row["id"]))
     return {"tasks": items_by_ids(tasks, [row["id"] for row in candidates[:limit]], index, today)}

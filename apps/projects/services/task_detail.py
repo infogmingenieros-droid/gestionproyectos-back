@@ -7,14 +7,13 @@ from .access import project_for_user, require_admin, task_for_user, tasks_for_us
 from .activity import cursor_value
 from .audit import audit_actor, record_activity
 from .presentation import task_snapshots
-from .statuses import configured_states
 from .tasks import editable_project
 
 
 def detail_context(user, project_id, task_id):
     project = project_for_user(user, project_id)
     task = task_for_user(user, project, task_id)
-    parent = tasks_for_user(user, project).select_related("responsible").filter(pk=task.parent_id).first() if task.parent_id else None
+    parent = tasks_for_user(user, project).select_related("responsible", "estado").filter(pk=task.parent_id).first() if task.parent_id else None
     snapshots = {
         item["id"]: item
         for item in task_snapshots([task] + ([parent] if parent else []), project, user, with_order=False)
@@ -26,10 +25,9 @@ def subtask_page(user, project_id, task_id, cursor=0):
     project = project_for_user(user, project_id)
     task = task_for_user(user, project, task_id)
     tasks = tasks_for_user(user, project).filter(parent=task)
-    final = [state["code"] for state in configured_states(project) if state["category"] in ("done", "closed")]
-    rows = list(tasks.select_related("responsible").order_by(F("manual_order__position").asc(nulls_last=True), "id")[cursor:cursor + 31])
+    rows = list(tasks.select_related("responsible", "estado").order_by(F("manual_order__position").asc(nulls_last=True), "id")[cursor:cursor + 31])
     return {"items": task_snapshots(rows[:30], project, user), "total": tasks.count(),
-            "completed": tasks.filter(state_code__in=final).count(), "next_cursor": cursor + 30 if len(rows) > 30 else None}
+            "completed": tasks.filter(estado__categoria="CERRADO").count(), "next_cursor": cursor + 30 if len(rows) > 30 else None}
 
 
 def relation_candidates(user, project_id, task_id, query):
@@ -65,7 +63,7 @@ def relation_candidates(user, project_id, task_id, query):
     cursor = cursor_value(query.get("cursor"))
     if cursor:
         tasks = tasks.filter(pk__lt=cursor)
-    rows = list(tasks.filter(name__icontains=text).select_related("responsible").order_by("-id")[:31])
+    rows = list(tasks.filter(name__icontains=text).select_related("responsible", "estado").order_by("-id")[:31])
     return {"items": task_snapshots(rows[:30], project, user), "next_cursor": rows[29].pk if len(rows) > 30 else None}
 
 

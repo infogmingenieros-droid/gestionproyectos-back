@@ -8,7 +8,6 @@ from apps.workers.services.access import eligible_workers_in_outer_project_area
 from ..models import CLOSED_PROJECT_STATES, Project, ProjectMember, ProjectTeam, Task
 from .access import project_for_user, require_admin
 from .audit import audit_actor
-from .state_categories import task_category_rules
 
 
 LIFECYCLE_STATES = {"COMPLETADO": "concluded", "INCONCLUSO": "cancelled", "ARCHIVADO": "cancelled"}
@@ -54,10 +53,10 @@ def lifecycle_fields(project, user):
 
 
 def _project_has_open_tasks(project):
-    categories = task_category_rules(project)
-    return any(
-        categories.get(code, "active") != "closed"
-        for code in Task.objects.filter(project_id=project.pk).values_list("state_code", flat=True)
+    return (
+        Task.objects.filter(project_id=project.pk)
+        .exclude(estado__categoria="CERRADO")
+        .exists()
     )
 
 

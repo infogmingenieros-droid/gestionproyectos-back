@@ -6,6 +6,8 @@ from drf_spectacular.views import (
     SpectacularSwaggerView,
 )
 
+from apps.projects.views import ProjectEstadoDetailView
+
 
 def health(_request):
     with connection.cursor() as cursor:
@@ -21,6 +23,7 @@ urlpatterns = [
     path("api/projects/", include("apps.projects.urls")),
     path("api/my-work/", include("apps.projects.urls_my_work")),
     path("api/publications/", include("apps.publications.urls")),
+    path("api/estados/<int:estado_id>/", ProjectEstadoDetailView.as_view()),
     path("api/", include("apps.workers.urls")),
     path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
     path(

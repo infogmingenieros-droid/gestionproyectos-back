@@ -9,9 +9,9 @@ from rest_framework.exceptions import APIException, ValidationError
 from ..models import Task, TaskOrder
 from .access import project_for_user, require_task_permission, task_for_user, tasks_for_user
 from .audit import audit_actor, record_activity
-from .tasks import apply_state_change, editable_project, validate_dates, validate_transition
+from .project_statuses import resolve_project_estado
+from .tasks import apply_state_change, editable_project, validate_dates
 from .state_categories import state_rule
-from .statuses import configured_states
 
 
 class MoveConflict(APIException):
@@ -75,21 +75,19 @@ def move_task(user, project_id, task_id, data):
         if data["expected_revision"] != revision:
             raise MoveConflict()
         parent_id = data["parent_id"] if hierarchical else task.parent_id
+        destination = resolve_project_estado(project, estado_id=data.get("estado_id"), state_code=data.get("state_code"))
+        if destination is None:
+            raise ValidationError({"estado_id": "El estado no pertenece a este proyecto."})
         if hierarchical:
-            if data["state_code"] != task.state_code:
-                raise ValidationError({"state_code": "El movimiento jerárquico conserva el estado"})
+            if destination.pk != task.estado_id:
+                raise ValidationError({"estado_id": "El movimiento jerárquico conserva el estado."})
             hierarchy_parent(user, project, task, parent_id)
-        destination = data["state_code"]
+        changed = destination.pk != task.estado_id
         reason = ""
-        changed = destination != task.state_code
-        if changed:
-            validate_transition(user, project, task, destination, reason, direct=True)
-        elif not hierarchical and destination not in {item["code"] for item in configured_states(project)}:
-            raise ValidationError({"state_code": "El estado no está habilitado"})
         ensure_positions(project)
         siblings_query = Task.objects.filter(project=project, parent_id=parent_id).exclude(pk=task.pk)
         if not hierarchical:
-            siblings_query = siblings_query.filter(state_code=destination)
+            siblings_query = siblings_query.filter(estado_id=destination.pk)
         siblings = list(siblings_query.select_related("manual_order").order_by("manual_order__position", "id"))
         before = data["before_id"]
         if before is not None and not any(item.pk == before for item in siblings):
@@ -104,7 +102,7 @@ def move_task(user, project_id, task_id, data):
         if not changed and not reparented:
             old_index = sum(item.manual_order.position < old_position for item in siblings)
             if old_index == index:
-                return task_snapshots(tasks_for_user(user, project).select_related("responsible"), project, user)
+                return task_snapshots(tasks_for_user(user, project).select_related("responsible", "estado"), project, user)
         with localcontext() as context:
             context.prec = 50
             if lower is not None and upper is not None and upper - lower < Decimal("0.000000000000000002"):
@@ -115,7 +113,7 @@ def move_task(user, project_id, task_id, data):
                 upper = siblings[index].manual_order.position if index < len(siblings) else None
             position = (lower + upper) / 2 if lower is not None and upper is not None else upper - 1024 if upper is not None else (lower or Decimal(0)) + 1024
         if changed:
-            apply_state_change(project, task, destination, reason, nested=True, direct=True)
+            apply_state_change(project, task, destination.nombre, reason, nested=True, direct=True, estado=destination)
         if reparented:
             previous_parent = task.parent_id
             task.parent_id = parent_id
@@ -124,4 +122,4 @@ def move_task(user, project_id, task_id, data):
         TaskOrder.objects.filter(task=task).update(position=position)
         if old_position != position:
             record_activity(task, "changed", field="position", old=str(old_position), new=str(position))
-        return task_snapshots(tasks_for_user(user, project).select_related("responsible"), project, user)
+        return task_snapshots(tasks_for_user(user, project).select_related("responsible", "estado"), project, user)

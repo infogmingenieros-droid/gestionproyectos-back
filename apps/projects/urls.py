@@ -25,7 +25,7 @@ from .views import (
     TaskStatusTemplatesView,
     TaskStatusTemplateView,
     TaskActivityView, TaskSubtasksView, TaskRelationCandidatesView, TaskRelationsView, TaskRelationView,
-    ProjectTeamsView, TaskTeamsView, TaskMoveView,
+    ProjectTeamsView, TaskTeamsView, TaskMoveView, ProjectEstadosView, ProjectEstadoDetailView,
 )
 
 
@@ -50,6 +50,8 @@ urlpatterns = [
     path("<int:project_id>/contribution/", ProjectContributionView.as_view()),
     path("<int:project_id>/members/", ProjectMembersView.as_view()),
     path("<int:project_id>/members/<int:worker_id>/role/", ProjectMemberRoleView.as_view()),
+    path("<int:project_id>/estados/", ProjectEstadosView.as_view()),
+    path("estados/<int:estado_id>/", ProjectEstadoDetailView.as_view()),
     path("<int:project_id>/task-states/", ProjectTaskStatesView.as_view()),
     path("<int:project_id>/state-templates/", TaskStatusTemplatesView.as_view()),
     path("<int:project_id>/state-templates/<int:template_id>/", TaskStatusTemplateView.as_view()),

@@ -1,4 +1,3 @@
-from django.db import DatabaseError, IntegrityError
 from django.utils import timezone
 from drf_spectacular.utils import extend_schema
 from rest_framework.exceptions import ValidationError
@@ -40,6 +39,11 @@ from .serializers import (
     TaskDescriptionSerializer,
     TaskAssigneesSerializer,
     TaskDatesSerializer,
+    ProyectoEstadoBulkSerializer,
+    ProyectoEstadoCreateSerializer,
+    ProyectoEstadoDeleteSerializer,
+    ProyectoEstadoPatchSerializer,
+    ProyectoEstadoSerializer,
 )
 from .services.access import project_for_user, require_admin, task_for_user, tasks_for_user
 from .services.charts import project_chart_data
@@ -51,6 +55,13 @@ from .services.my_work import my_work_page, my_work_priorities, my_work_recent, 
 from .services.presentation import task_snapshot, task_snapshots
 from .services.projects import add_project_participants, archive_project, create_project, project_snapshot, set_project_contribution, set_project_member_role, update_project, worker_candidates
 from .services.tasks import change_task_state, create_task, edit_task, manage_dependency
+from .services.project_statuses import (
+    create_project_estado,
+    delete_project_estado,
+    list_project_estados,
+    replace_project_estados,
+    update_project_estado,
+)
 from .services.statuses import catalog_states, configure_task_states, status_configuration
 from .services.state_templates import project_templates, save_template
 from .services.activity import activity_page, cursor_value
@@ -63,16 +74,7 @@ from .services.dashboard import dashboard_statistics
 
 
 class ProjectApiView(APIView):
-    def handle_exception(self, error):
-        if isinstance(error, DatabaseError):
-            code = 409 if isinstance(error, IntegrityError) or (error.args and error.args[0] == 1644) else 503
-            message = (
-                "La operación incumple una restricción del proyecto"
-                if code == 409
-                else "El servicio de proyectos no está disponible. Revisa conexión y migraciones pendientes"
-            )
-            return Response({"detail": message}, status=code)
-        return super().handle_exception(error)
+    pass
 
 
 class ProjectCatalogView(ProjectApiView):
@@ -250,7 +252,7 @@ class TaskListView(ProjectApiView):
         project = project_for_user(request.user, project_id)
         return Response(
             task_snapshots(
-                tasks_for_user(request.user, project).select_related("responsible").order_by("id"),
+                tasks_for_user(request.user, project).select_related("responsible", "estado").order_by("id"),
                 project,
                 request.user,
             )
@@ -275,6 +277,42 @@ class ProjectTaskStatesView(ProjectApiView):
         serializer = ProjectTaskConfigurationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return Response(configure_task_states(request.user, project_id, serializer.validated_data))
+
+
+class ProjectEstadosView(ProjectApiView):
+    def get(self, request, project_id):
+        estados = list_project_estados(request.user, project_id, include_usage=True)
+        return Response(ProyectoEstadoSerializer(estados, many=True).data)
+
+    def post(self, request, project_id):
+        serializer = ProyectoEstadoCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        estado = create_project_estado(request.user, project_id, serializer.validated_data)
+        return Response(ProyectoEstadoSerializer(estado).data, status=201)
+
+    def put(self, request, project_id):
+        serializer = ProyectoEstadoBulkSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        estados = replace_project_estados(request.user, project_id, serializer.validated_data)
+        return Response(ProyectoEstadoSerializer(estados, many=True).data)
+
+
+class ProjectEstadoDetailView(ProjectApiView):
+    def patch(self, request, estado_id):
+        serializer = ProyectoEstadoPatchSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        estado = update_project_estado(request.user, estado_id, serializer.validated_data)
+        return Response(ProyectoEstadoSerializer(estado).data)
+
+    def delete(self, request, estado_id):
+        serializer = ProyectoEstadoDeleteSerializer(data=request.data or {})
+        serializer.is_valid(raise_exception=True)
+        delete_project_estado(
+            request.user,
+            estado_id,
+            replacement_estado_id=serializer.validated_data.get("replacement_estado_id"),
+        )
+        return Response(status=204)
 
 
 class TaskStatusTemplatesView(ProjectApiView):
@@ -309,8 +347,14 @@ class TaskDetailView(ProjectApiView):
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
         task = None
-        if "state_code" in data:
-            state_data = {"state_code": data.pop("state_code"), "reason": data.pop("reason", "")}
+        if "state_code" in data or "estado_id" in data:
+            state_data = {
+                "reason": data.pop("reason", ""),
+            }
+            if "state_code" in data:
+                state_data["state_code"] = data.pop("state_code")
+            if "estado_id" in data:
+                state_data["estado_id"] = data.pop("estado_id")
             task = change_task_state(request.user, project_id, task_id, state_data)
         if data:
             task = edit_task(request.user, project_id, task_id, data)
