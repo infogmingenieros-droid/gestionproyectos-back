@@ -4,13 +4,22 @@ from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from apps.organization.models import Specialty
-from apps.projects.models import CLOSED_PROJECT_STATES, OPEN_PROJECT_STATES, Project, ProjectMember
+from apps.projects.models import (
+    CLOSED_PROJECT_STATES,
+    OPEN_PROJECT_STATES,
+    Project,
+    ProjectMember,
+)
 from apps.projects.services.access import require_admin
-from apps.workers.services.areas import authorized_areas
 from apps.projects.services.audit import audit_actor
+from apps.workers.services.areas import authorized_areas
 
-from .models import ProjectPublication, PublicationAssignment, PublicationRequirement, PublicationState
-
+from .models import (
+    ProjectPublication,
+    PublicationAssignment,
+    PublicationRequirement,
+    PublicationState,
+)
 
 TRANSITIONS = {
     PublicationState.DRAFT: {PublicationState.OPEN, PublicationState.CANCELLED},
@@ -50,14 +59,20 @@ def _auto_close_publications(user):
             ).update(state=PublicationState.CLOSED)
 
 
+def open_publications():
+    today = timezone.localdate()
+    return _base_queryset().filter(
+        state=PublicationState.OPEN, opening_date__lte=today, closing_date__gte=today,
+        occupied__lt=F("vacancies"),
+    )
+
+
 def publication_queryset(user):
-    queryset = _base_queryset()
     if user.global_role == "ADMINISTRADOR":
-        return queryset
+        return _base_queryset()
     if user.global_role != "TRABAJADOR":
         raise PermissionDenied("Cuenta no autorizada")
-    today = timezone.localdate()
-    return queryset.annotate(
+    return open_publications().annotate(
         applied=Exists(
             PublicationAssignment.objects.filter(
                 publication_id=OuterRef("pk"),
@@ -75,10 +90,6 @@ def publication_queryset(user):
     ).filter(
         project__area_id__in=authorized_areas(user).values("pk"),
         project__state_code__in=OPEN_PROJECT_STATES,
-        state=PublicationState.OPEN,
-        opening_date__lte=today,
-        closing_date__gte=today,
-        occupied__lt=F("vacancies"),
     )
 
 

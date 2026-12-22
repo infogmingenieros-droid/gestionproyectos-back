@@ -1,14 +1,22 @@
 from collections import defaultdict
+
 from django.db import connection, models, transaction
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from ..models import ProjectRequirement, ProyectoEstado, Task, TaskDependency, TaskLabel, TaskTransition
 from ..serializers import validate_labels
-from .access import project_for_user, require_admin, require_task_creation, require_task_permission, supervises_project, task_for_user
-from .audit import audit_actor, record_activity
+from .access import (
+    project_for_user,
+    require_admin,
+    require_task_creation,
+    require_task_permission,
+    supervises_project,
+    task_for_user,
+)
 from .activity import activity_values, record_changes, record_state_change
-from .lifecycle import editable_project
+from .audit import audit_actor, record_activity
+from .lifecycle import editable_project, start_project
 from .project_statuses import category_to_state_code, default_initial_estado, resolve_project_estado
 from .state_categories import definition_rules, state_rule
 from .assignees import primary_assignee, requested_assignees, save_assignees, validate_assignees
@@ -145,6 +153,7 @@ def create_task(user, project_id, data):
             progress=100 if estado.categoria == ProyectoEstado.Categoria.CERRADO else 0,
         )
         validate_family(project, task)
+        start_project(project)
         save_assignees(task, assignee_ids)
         save_labels(task, data)
         from .ordering import append_position
@@ -167,7 +176,12 @@ def edit_task(user, project_id, task_id, data):
         editable_project(project)
         if "responsible_id" in data or "responsible_ids" in data or "description" in data:
             require_admin(user)
-        from .calendar import CALENDAR_FIELDS, PRECONDITIONS, begin_calendar_edit, finish_calendar_edit
+        from .calendar import (
+            CALENDAR_FIELDS,
+            PRECONDITIONS,
+            begin_calendar_edit,
+            finish_calendar_edit,
+        )
         intent, replayed = begin_calendar_edit(user, task, data)
         if replayed:
             return task

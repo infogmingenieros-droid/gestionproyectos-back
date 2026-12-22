@@ -2,18 +2,21 @@ from django.db.models import Exists, OuterRef, Q
 
 from apps.organization.models import Area
 from apps.pagination import cursor_page
+
 from ..models import ProjectMember
 from .access import visible_projects
-from .lifecycle import with_project_assignments
+from .lifecycle import area_projects, with_project_assignments
 from .projects import project_snapshots
 
 
 def project_queryset(user, query):
     members = ProjectMember.objects.filter(project_id=OuterRef("pk"), active=True)
-    projects = visible_projects(user).select_related("area").annotate(has_associated_workers=Exists(members))
+    projects = area_projects(visible_projects(user)).select_related("area").annotate(has_associated_workers=Exists(members))
     for word in query["search"].split():
         projects = projects.filter(Q(name__icontains=word) | Q(code__icontains=word) | Q(area__name__icontains=word))
-    for field in ("area_id", "state_code", "available"):
+    if "state_code" in query:
+        projects = projects.filter(effective_state=query["state_code"])
+    for field in ("area_id", "available"):
         if field in query:
             projects = projects.filter(**{field: query[field]})
     if "project_id" in query:

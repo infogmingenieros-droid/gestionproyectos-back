@@ -18,7 +18,7 @@ from ..models import (
 )
 from .access import can_create_tasks, require_admin, supervises_project
 from .audit import audit_actor
-from .lifecycle import editable_project, lifecycle_fields
+from .lifecycle import change_project_state, editable_project, lifecycle_fields
 from .project_statuses import create_default_estados, estados_for_project, status_payload
 from .statuses import status_configuration
 
@@ -48,7 +48,6 @@ def project_snapshot(project, user, detailed=False, *, areas=None, create_tasks=
         "description": project.description or "",
         "start_date": project.start_date,
         "end_date": project.end_date,
-        "state_code": project.state_code,
         "available": project.available,
         **lifecycle_fields(project, user),
         "has_associated_workers": has_associated_workers,
@@ -201,11 +200,15 @@ def set_project_contribution(user, project_id, enabled):
 
 
 def update_project(user, project_id, data):
+    if "state_code" in data:
+        project = change_project_state(user, project_id, data["state_code"])
+        return project_snapshot(project, user, detailed=True)
     require_admin(user)
     with audit_actor(user), transaction.atomic():
         project = Project.objects.select_for_update().filter(pk=project_id).first()
         if project is None:
             raise NotFound("Proyecto no disponible")
+        editable_project(project)
         if "name" in data:
             name = data["name"].strip()
             if not name:

@@ -10,6 +10,7 @@ from django.utils import timezone
 from apps.authentication.models import AuthToken
 from apps.authentication.tokens import issue_access
 from apps.organization.models import Area, Specialty
+from apps.publications.models import ProjectPublication, PublicationAssignment
 from apps.projects.models import (
     Project,
     ProjectFavorite,
@@ -52,6 +53,8 @@ class ProjectStatusServiceTests(unittest.TestCase):
             TaskState,
             TaskTransition,
             Project,
+            PublicationAssignment,
+            ProjectPublication,
             ProjectFavorite,
             ProjectMember,
             ProjectRequirement,

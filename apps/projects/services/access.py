@@ -3,7 +3,16 @@ from rest_framework.exceptions import NotFound, PermissionDenied
 
 from apps.authentication.services.eligibility import account_eligible
 from apps.workers.services.areas import authorized_areas
-from ..models import CLOSED_PROJECT_STATES, Project, ProjectFavorite, ProjectMember, ProjectTeam, Task, TaskAssignee
+
+from ..models import (
+    CLOSED_PROJECT_STATES,
+    Project,
+    ProjectFavorite,
+    ProjectMember,
+    ProjectTeam,
+    Task,
+    TaskAssignee,
+)
 
 
 def require_admin(user):
@@ -74,6 +83,9 @@ def project_for_user(user, project_id, lock=False):
         is_favorite=Exists(ProjectFavorite.objects.filter(project_id=OuterRef("pk"), user=user)),
         has_associated_workers=Exists(ProjectMember.objects.filter(project_id=OuterRef("pk"), active=True)),
     )
+    if user.global_role == "TRABAJADOR":
+        from .lifecycle import area_projects
+        queryset = area_projects(queryset)
     if lock:
         queryset = queryset.select_for_update()
     else:

@@ -2,12 +2,23 @@ from collections import Counter
 from datetime import datetime, time, timedelta
 
 from django.db import DatabaseError
-from django.db.models import Count, Exists, F, FilteredRelation, OuterRef, Q, Subquery, Sum, Window
+from django.db.models import (
+    Count,
+    Exists,
+    F,
+    FilteredRelation,
+    OuterRef,
+    Q,
+    Subquery,
+    Sum,
+    Window,
+)
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from ..models import ProyectoEstado, Task, TaskAssignee, TaskDependency, TaskState
 from .access import assigned_to, visible_projects, visible_tasks
+from .lifecycle import area_projects
 from .scheduling import CALENDAR_ZONE
 from .statuses import STANDARD_NAMES
 
@@ -25,13 +36,14 @@ def portfolio(projects, tasks):
         scoped_task=FilteredRelation("task", condition=Q(task__id__in=Subquery(tasks.values("pk")))),
     )
     contributing = ~Q(scoped_task__state_code="CANCELADA")
-    rows = list(projects.values("id", "name", "state_code", "area_id").annotate(
+    rows = list(projects.values("id", "name", "effective_state", "area_id").annotate(
         task_count=Count("scoped_task"), progress_task_count=Count("scoped_task", filter=contributing),
         progress_sum=Sum("scoped_task__progress", filter=contributing),
     ).order_by("id"))
     progress_sum = 0
     progress_count = 0
     for row in rows:
+        row["state_code"] = row.pop("effective_state")
         count = row["progress_task_count"]
         progress = row.pop("progress_sum") or 0
         row["progress_percent"] = ratio(progress, count)
@@ -147,7 +159,7 @@ def history(tasks, completed, start, end):
 
 def dashboard_statistics(user, params):
     now = timezone.localtime(timezone.now(), CALENDAR_ZONE)
-    projects = visible_projects(user).exclude(state_code="INCONCLUSO")
+    projects = area_projects(visible_projects(user).exclude(state_code="INCONCLUSO"))
     for field in ("project_id", "area_id"):
         if field in params:
             projects = projects.filter(**{"pk" if field == "project_id" else field: params[field]})

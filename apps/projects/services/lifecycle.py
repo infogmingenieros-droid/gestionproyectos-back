@@ -1,14 +1,15 @@
 from django.db import connection, transaction
-from django.db.models import Exists, F, OuterRef, Q
+from django.db.models import Case, CharField, Exists, F, OuterRef, Q, Value, When
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from apps.publications.models import PublicationAssignment
+from apps.publications.services import open_publications
 from apps.workers.services.access import eligible_workers_in_outer_project_area
 
 from ..models import CLOSED_PROJECT_STATES, Project, ProjectMember, ProjectTeam, Task
 from .access import project_for_user, require_admin
 from .audit import audit_actor
-
 
 LIFECYCLE_STATES = {"COMPLETADO": "concluded", "INCONCLUSO": "cancelled", "ARCHIVADO": "cancelled"}
 
@@ -16,6 +17,21 @@ LIFECYCLE_STATES = {"COMPLETADO": "concluded", "INCONCLUSO": "cancelled", "ARCHI
 def editable_project(project):
     if project.state_code in CLOSED_PROJECT_STATES:
         raise ValidationError({"detail": "El proyecto está cerrado"})
+
+
+def with_project_state(projects):
+    tasks = Task.objects.filter(project_id=OuterRef("pk"))
+    publications = open_publications().filter(project_id=OuterRef("pk"))
+    return projects.annotate(effective_state=Case(
+        When(~Q(state_code="PENDIENTE"), then=F("state_code")),
+        When(Exists(tasks), then=Value("EN_CURSO")),
+        When(Exists(publications), then=Value("PUBLICADO")),
+        default=F("state_code"), output_field=CharField(),
+    ))
+
+
+def area_projects(projects):
+    return with_project_state(projects).exclude(effective_state="PUBLICADO")
 
 
 def with_project_assignments(projects, user):
@@ -30,14 +46,14 @@ def with_project_assignments(projects, user):
     projects = projects.annotate(effectively_assigned=Q(area__active=True) & Exists(eligible))
     if user.global_role == "TRABAJADOR":
         projects = projects.annotate(
-            assigned_to_viewer=Q(area__active=True) & Exists(eligible.filter(pk=user.worker_id))
+            assigned_to_viewer=Q(area__active=True) & Exists(eligible.filter(pk=user.pk))
         )
     return projects
 
 
 def lifecycle_fields(project, user):
     if not hasattr(project, "effectively_assigned"):
-        project = with_project_assignments(Project.objects.filter(pk=project.pk), user).get()
+        project = with_project_assignments(with_project_state(Project.objects.filter(pk=project.pk)), user).get()
     if project.state_code in LIFECYCLE_STATES:
         state = LIFECYCLE_STATES[project.state_code]
     elif project.effectively_assigned:
@@ -47,9 +63,66 @@ def lifecycle_fields(project, user):
     else:
         state = None
     return {
+        "state_code": project.effective_state,
         "lifecycle_state": state,
         "sidebar_assigned": getattr(project, "assigned_to_viewer", project.effectively_assigned),
     }
+
+
+def _save_state(project, state):
+    project.state_code = state
+    project.updated_at = timezone.now()
+    project.save(update_fields=["state_code", "updated_at"])
+
+
+def start_project(project):
+    if project.state_code == "PENDIENTE":
+        _save_state(project, "EN_CURSO")
+
+
+def _require_responsible(project):
+    if not ProjectMember.objects.select_for_update().filter(
+        project=project, active=True, project_role="RESPONSABLE", worker__active=True,
+    ).exists():
+        raise ValidationError({"state_code": "El proyecto requiere un responsable activo."})
+
+
+def change_project_state(user, project_id, target):
+    require_admin(user)
+    if target == "COMPLETADO":
+        return _conclude_project(user, project_id, allow_existing_work=True)
+    with audit_actor(user), transaction.atomic():
+        project = project_for_user(user, project_id, lock=True)
+        editable_project(project)
+        if target == "PENDIENTE":
+            if Task.objects.filter(project=project).exists():
+                raise ValidationError({"state_code": "Un proyecto con tareas debe permanecer en curso."})
+            if not open_publications().filter(project=project).exists():
+                raise ValidationError({"state_code": "Primero abre una convocatoria en Publicaciones."})
+        elif target != "EN_CURSO":
+            raise ValidationError({"state_code": "Estado de proyecto no válido."})
+        if project.state_code != target:
+            if target == "EN_CURSO":
+                _require_responsible(project)
+            _save_state(project, target)
+        return project
+
+
+def reopen_project(user, project_id, area_id):
+    require_admin(user)
+    with audit_actor(user), transaction.atomic():
+        project = project_for_user(user, project_id, lock=True)
+        if project.area_id != area_id:
+            raise ValidationError({"area_id": "El proyecto no pertenece al área seleccionada."})
+        if project.state_code != "COMPLETADO":
+            raise ValidationError({"state_code": "Solo puedes reabrir un proyecto concluido."})
+        _require_responsible(project)
+        if PublicationAssignment.objects.select_for_update().filter(
+            project=project, cancelled=False, end_date__gte=timezone.localdate(),
+        ).exists():
+            raise ValidationError({"state_code": "Anule las reservas vigentes o futuras antes de reabrir el proyecto."})
+        _save_state(project, "EN_CURSO")
+        return project
 
 
 def _project_has_open_tasks(project):
@@ -101,23 +174,26 @@ def _validate_project_completion(project):
         )
 
 
-def _conclude_project(user, project_id):
+def _conclude_project(user, project_id, *, allow_existing_work=False):
     with audit_actor(user), transaction.atomic():
         project = project_for_user(user, project_id, lock=True)
         if project.state_code == "COMPLETADO":
-            return "concluded"
+            return project
         editable_project(project)
+        if allow_existing_work and project.state_code == "PENDIENTE":
+            if not Task.objects.filter(project=project).exists():
+                raise ValidationError({"lifecycle_state": "El proyecto debe tener tareas antes de concluirlo."})
+            start_project(project)
         _validate_project_completion(project)
-        project.state_code = "COMPLETADO"
-        project.updated_at = timezone.now()
-        project.save(update_fields=["state_code", "updated_at"])
-    return "concluded"
+        _save_state(project, "COMPLETADO")
+        return project
 
 
 def set_project_lifecycle(user, project_id, target):
     require_admin(user)
     if target == "concluded":
-        return _conclude_project(user, project_id)
+        _conclude_project(user, project_id)
+        return "concluded"
     with audit_actor(user), transaction.atomic():
         project = project_for_user(user, project_id, lock=True)
         editable_project(project)

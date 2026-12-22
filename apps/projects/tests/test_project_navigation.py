@@ -21,10 +21,10 @@ class ProjectNavigationTests(unittest.TestCase):
         self.old_area = Area.objects.create(code="NAV_OLD", name="Área con proyecto antiguo", active=True)
         WorkerArea.objects.create(worker=f.worker.worker, area=f.area)
         WorkerArea.objects.create(worker=f.worker.worker, area=self.old_area)
-        self.old_project = Project.objects.create(code="NAV_OLD", name="Proyecto antiguo QA", area=self.old_area,
+        self.old_project = Project.objects.create(name="Proyecto antiguo QA", area=self.old_area,
             type_code="GENERAL", start_date=f.today, available=False)
         ProjectMember.objects.create(project=self.old_project, worker=f.worker.worker)
-        Project.objects.bulk_create([Project(code=f"NAV_{i}", name=f"Proyecto QA {i:03}", area=f.area,
+        Project.objects.bulk_create([Project(name=f"Proyecto QA {i:03}", area=f.area,
             type_code="GENERAL", start_date=f.today, available=True) for i in range(235)])
         self.main = list(Project.objects.filter(area=f.area).order_by("pk"))
         ProjectMember.objects.bulk_create([ProjectMember(project=p, worker=f.worker.worker) for p in self.main[:-2]])
@@ -32,7 +32,7 @@ class ProjectNavigationTests(unittest.TestCase):
         for i in range(30):
             area = Area.objects.create(code=f"NAV_AREA_{i}", name=f"Área adicional QA {i:02}", active=True)
             WorkerArea.objects.create(worker=f.outsider.worker, area=area)
-            project = Project.objects.create(code=f"NAV_AREA_PROJECT_{i}", name=f"Proyecto adicional QA {i:02}",
+            project = Project.objects.create(name=f"Proyecto adicional QA {i:02}",
                 area=area, type_code="GENERAL", start_date=f.today, available=False)
             ProjectMember.objects.create(project=project, worker=f.outsider.worker)
             self.other_ids.append(area.pk)
@@ -118,7 +118,7 @@ class ProjectNavigationTests(unittest.TestCase):
         self.assertEqual(row["areas"][0]["id"], self.fixture.area.pk)
         Project.objects.filter(pk=project.pk).update(archived=True)
         self.assertEqual(self.get("projects/", {"project_id": project.pk}).json()["results"], [])
-        fresh = Project.objects.create(code="NAV_FRESH", name="Alta QA", area=self.old_area,
+        fresh = Project.objects.create(name="Alta QA", area=self.old_area,
             type_code="GENERAL", start_date=self.fixture.today, available=True)
         self.assertEqual(self.get(query={"area_id": self.old_area.pk}).json()["results"], [{"id": self.old_area.pk, "name": self.old_area.name}])
         self.assertEqual(self.get("projects/", {"area_id": self.old_area.pk}).json()["results"][0]["id"], fresh.pk)
