@@ -298,7 +298,7 @@ def delete_project_estado(user, estado_id, replacement_estado_id=None):
         if task_count > 0:
             if replacement_estado_id is None:
                 raise DomainConflictError(
-                    detail=f"El estado «{estado.nombre}» tiene {task_count} tarea(s) asignada(s). Reasígnalas antes de eliminarlo.",
+                    detail=f'El estado "{estado.nombre}" tiene {task_count} tarea(s) asignada(s). Reasígnalas antes de eliminarlo.',
                     code="status_in_use",
                     title="Estado en uso",
                 )
@@ -343,7 +343,7 @@ def replace_project_estados(user, project_id, data):
             nombre = _clean_text(item.get("nombre") or item.get("name"), "nombre", "nombre", 60)
             name_key = nombre.casefold()
             if name_key in seen_names:
-                raise ValidationError({"states": f"El estado «{nombre}» está duplicado."})
+                raise ValidationError({'states': f'El estado "{nombre}" está duplicado.'})
             seen_names.add(name_key)
 
             raw_id = item.get("id")
@@ -428,7 +428,7 @@ def replace_project_estados(user, project_id, data):
             )
             if target is None:
                 raise ValidationError(
-                    {"replacements": f"El estado de destino para «{old_state.nombre}» no existe en la nueva configuración."}
+                    {"replacements": f'El estado de destino para "{old_state.nombre}" no existe en la nueva configuración.'}
                 )
             _sync_tasks_to_estado(project.pk, old_state.pk, old_state.categoria, target)
 

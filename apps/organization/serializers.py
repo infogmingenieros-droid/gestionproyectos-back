@@ -1,4 +1,4 @@
-﻿from uuid import uuid4
+from uuid import uuid4
 
 from django.utils.text import slugify
 from rest_framework import serializers

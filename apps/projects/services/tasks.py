@@ -4,12 +4,21 @@ from django.db import connection, models, transaction
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
-from ..models import ProjectRequirement, ProyectoEstado, Task, TaskDependency, TaskLabel, TaskTransition
+from ..models import (
+    ProjectRequirement,
+    ProyectoEstado,
+    Task,
+    TaskDependency,
+    TaskLabel,
+    TaskRelation,
+    TaskTransition,
+)
 from ..serializers import validate_labels
 from .access import (
     project_for_user,
     require_admin,
     require_task_creation,
+    require_task_deletion,
     require_task_permission,
     supervises_project,
     task_for_user,
@@ -39,11 +48,11 @@ def validate_dates(project, start_date, due_date, parent=None, task=None):
         raise ValidationError({"start_date": "La subtarea debe respetar el inicio de su tarea padre."})
     if parent and parent.due_date and (start_date > parent.due_date or due_date and due_date > parent.due_date):
         raise ValidationError({"due_date": "La subtarea debe quedar dentro del periodo de su tarea padre."})
-    if task and due_date and Task.objects.filter(parent=task).filter(
+    if task and due_date and Task.objects.filter(parent=task, archived=False).filter(
         models.Q(due_date__gt=due_date) | models.Q(start_date__gt=due_date)
     ).exists():
         raise ValidationError({"due_date": "La fecha dejaría subtareas fuera del periodo padre."})
-    if task and Task.objects.filter(parent=task, start_date__lt=start_date).exists():
+    if task and Task.objects.filter(parent=task, archived=False, start_date__lt=start_date).exists():
         raise ValidationError({"start_date": "El inicio dejaría subtareas fuera del periodo padre."})
 
 
@@ -116,7 +125,7 @@ def create_task(user, project_id, data):
         reason = (data.get("reason") or "").strip()
         parent = None
         if data["parent_id"]:
-            parent = Task.objects.select_related("estado").filter(project=project, pk=data["parent_id"]).first()
+            parent = Task.objects.select_related("estado").filter(project=project, pk=data["parent_id"], archived=False).first()
             if parent is None:
                 raise ValidationError({"parent_id": "La tarea padre no está disponible en este proyecto."})
             parent_closed = (
@@ -239,9 +248,46 @@ def has_supervision(user, project):
     return supervises_project(user, project)
 
 
+def _task_tree_levels(project, task_id):
+    levels = [[task_id]]
+    seen = {task_id}
+    current = [task_id]
+    while current:
+        children = [
+            pk
+            for pk in Task.objects.filter(project=project, parent_id__in=current).values_list("pk", flat=True)
+            if pk not in seen
+        ]
+        if not children:
+            break
+        levels.append(children)
+        seen.update(children)
+        current = children
+    return levels
+
+
+def delete_task(user, project_id, task_id):
+    with audit_actor(user), transaction.atomic():
+        project = project_for_user(user, project_id, lock=True)
+        require_task_deletion(user, project)
+        editable_project(project)
+        task = Task.objects.filter(project=project, pk=task_id, archived=False).first()
+        if task is None:
+            raise NotFound("Tarea no disponible")
+        levels = _task_tree_levels(project, task.pk)
+        ids = [pk for level in levels for pk in level]
+        TaskRelation.objects.filter(
+            models.Q(left_task_id__in=ids) | models.Q(right_task_id__in=ids)
+        ).delete()
+        TaskDependency.objects.filter(
+            models.Q(predecessor_id__in=ids) | models.Q(successor_id__in=ids)
+        ).delete()
+        Task.objects.filter(pk__in=ids).update(archived=True, updated_at=timezone.now())
+
+
 def transition_context(user, project, definitions=None, rules=None, legacy=None, supervision=None, *, preview=False):
     from .statuses import configured_states
-    rows = list(Task.objects.filter(project=project).values("id", "parent_id", "state_code", "estado_id", "responsible_id"))
+    rows = list(Task.objects.filter(project=project, archived=False).values("id", "parent_id", "state_code", "estado_id", "responsible_id"))
     tasks = {row["id"]: row for row in rows}
     children, incoming, outgoing = defaultdict(list), defaultdict(list), defaultdict(list)
     for row in rows:

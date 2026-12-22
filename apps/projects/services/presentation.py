@@ -184,6 +184,7 @@ def task_snapshot_from_context(
             "create_child": can_create and (supervises or assigned) and category not in ("CERRADO", "done", "closed"),
             "dependencies": manageable,
             "relations": manageable,
+            "delete": not terminal and (admin or member),
         },
     }
 

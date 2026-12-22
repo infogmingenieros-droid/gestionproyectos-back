@@ -27,7 +27,7 @@ def visible_project_ids(user):
 def assigned_tasks(user):
     additional = TaskAssignee.objects.filter(task_id=OuterRef("pk"), worker_id=user.pk)
     return (
-        Task.objects.filter(project_id__in=visible_project_ids(user))
+        Task.objects.filter(project_id__in=visible_project_ids(user), archived=False)
         .annotate(is_additional_assignee=Exists(additional))
         .filter(Q(responsible_id=user.pk) | Q(is_additional_assignee=True))
     )

@@ -199,9 +199,7 @@ class RecoveryAutomationTests(unittest.TestCase):
         self.assertEqual(empty_search.status_code, 200)
         self.assertEqual(empty_search.json()["total"], 0)
 
-    def test_admin_accounts_status_and_unlock_reflect_real_state(self):
-        from apps.authentication.security import record_failure
-
+    def test_admin_accounts_status_reflects_real_state(self):
         admin = self.worker("A03", "admin3@gmail.com", role="ADMINISTRADOR", password=make_password("StrongPass123"))
         pending = self.worker("R07", "pending-acc@gmail.com", active=False)
         Invitation.objects.create(
@@ -216,8 +214,6 @@ class RecoveryAutomationTests(unittest.TestCase):
             active=False,
             password=make_password("StrongPass123"),
         )
-        for _ in range(5):
-            record_failure(deactivated.email, "login")
         token = issue_access(admin, timezone.now() + timedelta(hours=1))
 
         response = self.client.get(
@@ -234,28 +230,61 @@ class RecoveryAutomationTests(unittest.TestCase):
         self.assertIs(rows[pending.pk]["is_blocked"], False)
         self.assertEqual(rows[deactivated.pk]["account_status"], "inactive")
         self.assertIsNone(rows[deactivated.pk]["delivery_status"])
-        self.assertIs(rows[deactivated.pk]["is_blocked"], True)
-        self.assertIsNotNone(rows[deactivated.pk]["blocked_until"])
+        self.assertIs(rows[deactivated.pk]["is_blocked"], False)
+        self.assertIsNone(rows[deactivated.pk]["blocked_until"])
 
-        not_blocked = self.client.post(
-            f"/api/auth/admin/accounts/{admin.pk}/unlock/",
-            HTTP_AUTHORIZATION=f"Bearer {token}",
-        )
-        self.assertEqual(not_blocked.status_code, 409)
+    def test_unlimited_login_attempts_concurrent_sessions_and_error_format(self):
+        self.worker("R09", "multi@gmail.com", password=make_password("StrongPass123"))
+        self.client.get("/api/auth/csrf/")
+        csrf = self.client.cookies["csrftoken"].value
 
-        unlocked = self.client.post(
-            f"/api/auth/admin/accounts/{deactivated.pk}/unlock/",
-            HTTP_AUTHORIZATION=f"Bearer {token}",
-        )
-        self.assertEqual(unlocked.status_code, 200)
+        for _ in range(7):
+            failed = self.client.post(
+                "/api/auth/login/",
+                data={"email": "multi@gmail.com", "password": "WrongPassword123"},
+                content_type="application/json",
+                HTTP_X_CSRFTOKEN=csrf,
+            )
+            self.assertEqual(failed.status_code, 401)
+            body = failed.json()
+            self.assertEqual(set(body), {"title", "message", "timestamp", "code"})
+            self.assertEqual(body["code"], "invalid_credentials")
 
-        after = self.client.get(
-            "/api/auth/admin/accounts/",
-            HTTP_AUTHORIZATION=f"Bearer {token}",
+        session_one = self.client.post(
+            "/api/auth/login/",
+            data={"email": "multi@gmail.com", "password": "StrongPass123"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf,
         )
-        after_rows = {row["id"]: row for row in after.json()["results"]}
-        self.assertIs(after_rows[deactivated.pk]["is_blocked"], False)
-        self.assertIsNone(after_rows[deactivated.pk]["blocked_until"])
+        self.assertEqual(session_one.status_code, 200)
+        token_one = session_one.json()["access"]
+
+        session_two = self.client.post(
+            "/api/auth/login/",
+            data={"email": "multi@gmail.com", "password": "StrongPass123"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=csrf,
+        )
+        self.assertEqual(session_two.status_code, 200)
+        token_two = session_two.json()["access"]
+
+        self.assertEqual(
+            self.client.get("/api/auth/me/", HTTP_AUTHORIZATION=f"Bearer {token_one}").status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get("/api/auth/me/", HTTP_AUTHORIZATION=f"Bearer {token_two}").status_code,
+            200,
+        )
+
+        bad_link = self.client.post(
+            "/api/auth/reset/preview/",
+            data={"token": "invalid-token"},
+            content_type="application/json",
+        )
+        self.assertEqual(bad_link.status_code, 400)
+        self.assertEqual(set(bad_link.json()), {"title", "message", "timestamp", "code"})
+        self.assertEqual(bad_link.json()["code"], "invalid_link")
 
     def test_admin_listing_is_protected_and_manual_issue_route_is_removed(self):
         admin = self.worker("A02", "admin2@gmail.com", role="ADMINISTRADOR")

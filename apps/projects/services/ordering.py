@@ -21,7 +21,7 @@ class MoveConflict(APIException):
 
 def order_context(project):
     rows = list(
-        Task.objects.filter(project=project)
+        Task.objects.filter(project=project, archived=False)
         .annotate(position=F("manual_order__position"))
         .order_by("pk")
         .values_list("id", "parent_id", "state_code", "updated_at", "position")
@@ -37,7 +37,7 @@ def ensure_positions(project):
     positions = dict(TaskOrder.objects.filter(task__project=project).values_list("task_id", "position"))
     maximum = max(positions.values(), default=Decimal(0))
     missing = []
-    for pk in Task.objects.filter(project=project).order_by("id").values_list("pk", flat=True):
+    for pk in Task.objects.filter(project=project, archived=False).order_by("id").values_list("pk", flat=True):
         if pk not in positions:
             maximum += 1024
             missing.append(TaskOrder(task_id=pk, position=maximum))
@@ -85,7 +85,7 @@ def move_task(user, project_id, task_id, data):
         changed = destination.pk != task.estado_id
         reason = ""
         ensure_positions(project)
-        siblings_query = Task.objects.filter(project=project, parent_id=parent_id).exclude(pk=task.pk)
+        siblings_query = Task.objects.filter(project=project, parent_id=parent_id, archived=False).exclude(pk=task.pk)
         if not hierarchical:
             siblings_query = siblings_query.filter(estado_id=destination.pk)
         siblings = list(siblings_query.select_related("manual_order").order_by("manual_order__position", "id"))

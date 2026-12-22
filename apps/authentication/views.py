@@ -11,19 +11,14 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.exceptions import format_api_error
 from apps.pagination import ListQuerySerializer
-from apps.workers.models import Worker, WorkerArea
+from apps.workers.models import Worker
 from apps.workers.services.areas import area_summary
 
 from .audit import record_auth_event
-from .models import AuthToken
-from .security import (
-    IsAdministrator,
-    check_throttle,
-    clear_throttle,
-    record_failure,
-    unlock_account,
-)
+from .exceptions import InvalidAuthLinkError, InvalidCredentialsError
+from .security import IsAdministrator
 from .serializers import (
     AccountListQuerySerializer,
     EmailSerializer,
@@ -90,7 +85,7 @@ def cookie_response(payload, refresh_token=None, expires_at=None, clear=False, s
 @ensure_csrf_cookie
 def csrf_view(request):
     if request.method != "GET":
-        return JsonResponse({"detail": "Método no permitido"}, status=405)
+        return JsonResponse(format_api_error(405, "Método no permitido."), status=405)
     return JsonResponse({"ok": True, "csrf_token": get_token(request)})
 
 
@@ -105,60 +100,56 @@ class LoginView(APIView):
         serializer.is_valid(raise_exception=True)
         email = serializer.validated_data["email"]
         password = serializer.validated_data["password"]
-        check_throttle(email, "login")
         with transaction.atomic():
             try:
-                user = (
-                    Worker.objects.select_for_update()
-                    .get(email__iexact=email)
-                )
+                user = Worker.objects.select_for_update().get(email__iexact=email)
             except (Worker.DoesNotExist, Worker.MultipleObjectsReturned):
                 user = None
             if not user or not eligible(user) or not user.check_password(password):
-                record_failure(email, "login")
-                return Response({"detail": "Credenciales no válidas"}, status=status.HTTP_401_UNAUTHORIZED)
-            clear_throttle(email, "login")
+                record_auth_event("login_failed", account_id=email)
+                raise InvalidCredentialsError()
             expires_at = next_monday_lima()
-            AuthToken.objects.filter(user=user, purpose__in=["access", "refresh"], consumed_at__isnull=True).update(
-                consumed_at=timezone.now()
-            )
             refresh = issue_stored(user, "refresh", expires_at)
             payload = {"access": issue_access(user, expires_at), "user": profile(user)}
+        record_auth_event("login_succeeded", account_id=user.pk)
         return cookie_response(payload, refresh, expires_at)
 
 
 @csrf_protect
 def refresh_view(request):
     if request.method != "POST":
-        return JsonResponse({"detail": "Método no permitido"}, status=405)
+        return JsonResponse(format_api_error(405, "Método no permitido."), status=405)
     token = request.COOKIES.get(settings.AUTH_REFRESH_COOKIE, "")
     try:
         claims = decode_token(token, "refresh")
         with transaction.atomic():
-            user = (
-                Worker.objects.select_for_update()
-                .get(pk=int(claims["sub"]))
-            )
+            user = Worker.objects.select_for_update().get(pk=int(claims["sub"]))
             _, expires_at = consume_stored(token, "refresh", user=user)
             if not eligible(user):
                 raise InvalidToken
             refresh = issue_stored(user, "refresh", expires_at)
             payload = {"access": issue_access(user, expires_at), "user": profile(user)}
     except (InvalidToken, Worker.DoesNotExist):
-        return cookie_response({"detail": "Sesión expirada"}, clear=True, status_code=401)
+        return cookie_response(
+            format_api_error(
+                401,
+                "Tu sesión expiró. Inicia sesión nuevamente.",
+                title="Sesión expirada",
+                code="session_expired",
+            ),
+            clear=True,
+            status_code=401,
+        )
     return cookie_response(payload, refresh, expires_at)
 
 
 @csrf_protect
 def logout_view(request):
     if request.method != "POST":
-        return JsonResponse({"detail": "Método no permitido"}, status=405)
+        return JsonResponse(format_api_error(405, "Método no permitido."), status=405)
     token = request.COOKIES.get(settings.AUTH_REFRESH_COOKIE, "")
     try:
-        user, _ = consume_stored(token, "refresh")
-        AuthToken.objects.filter(user=user, purpose="access", consumed_at__isnull=True).update(
-            consumed_at=timezone.now()
-        )
+        consume_stored(token, "refresh")
     except InvalidToken:
         pass
     authorization = request.headers.get("Authorization", "")
@@ -168,7 +159,6 @@ def logout_view(request):
         except InvalidToken:
             pass
     return cookie_response({"ok": True}, clear=True)
-
 
 class MeView(APIView):
     serializer_class = MeUpdateSerializer
@@ -217,7 +207,7 @@ class LinkPreviewView(APIView):
         try:
             return Response(link_details(serializer.validated_data["token"], purpose))
         except (InvalidToken, Worker.DoesNotExist):
-            return Response({"detail": "Enlace inválido o vencido"}, status=400)
+            raise InvalidAuthLinkError() from None
 
 
 class LinkPasswordValidationView(APIView):
@@ -229,7 +219,7 @@ class LinkPasswordValidationView(APIView):
         try:
             validate_link_password(request.data, purpose)
         except (InvalidToken, Worker.DoesNotExist):
-            return Response({"detail": "Enlace inválido o vencido"}, status=400)
+            raise InvalidAuthLinkError() from None
         return Response({"valid": True})
 
 
@@ -243,11 +233,11 @@ class PasswordCompletionView(APIView):
         try:
             complete_password(request.data, self.purpose)
         except (InvalidToken, Worker.DoesNotExist):
-            return Response({"detail": "Enlace inválido o vencido"}, status=400)
+            raise InvalidAuthLinkError() from None
         message = (
-            "Cuenta activada. Ya puedes iniciar sesión"
+            "Cuenta activada. Ya puedes iniciar sesión."
             if self.purpose == "activation"
-            else "Contraseña actualizada. Inicia sesión nuevamente"
+            else "Contraseña actualizada. Inicia sesión nuevamente."
         )
         return Response({"detail": message})
 
@@ -277,7 +267,7 @@ class AdminInviteView(APIView):
         serializer = InvitationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = register_account(serializer.validated_data, request.user)
-        return Response(deliver_invitation(user.pk, request.user), status=201)
+        return Response(deliver_invitation(user.pk, request.user), status=status.HTTP_201_CREATED)
 
 
 class AdminResendInvitationView(APIView):
@@ -285,31 +275,8 @@ class AdminResendInvitationView(APIView):
 
     def post(self, request, account_id):
         if request.data:
-            raise ValidationError({"detail": "El reenvío no permite modificar la cuenta"})
+            raise ValidationError({"detail": "El reenvío no permite modificar la cuenta."})
         return Response(deliver_invitation(account_id, request.user))
-
-
-class AdminUnlockView(APIView):
-    permission_classes = [IsAdministrator]
-
-    def post(self, request, account_id):
-        user = Worker.objects.filter(pk=account_id).first()
-        if user is None:
-            return Response(
-                {"detail": "La cuenta no existe o fue eliminada. Actualiza la lista e intenta de nuevo."},
-                status=404,
-            )
-        if not unlock_account(user.email):
-            return Response(
-                {"detail": "La cuenta no está bloqueada por intentos fallidos."},
-                status=409,
-            )
-        record_auth_event(
-            "account_unlocked",
-            actor_id=request.user.pk,
-            account_id=user.pk,
-        )
-        return Response({"detail": "Acceso desbloqueado. El usuario ya puede intentar iniciar sesión de nuevo."})
 
 
 class AdminRecoveryRequestsView(APIView):

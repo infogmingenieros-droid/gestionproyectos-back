@@ -248,8 +248,9 @@ def archive_project(user, project_id):
     with audit_actor(user), transaction.atomic():
         project = project_for_user(user, project_id, lock=True)
         project.state_code = "ARCHIVADO"
+        project.archived = True
         project.updated_at = timezone.now()
-        project.save(update_fields=["state_code", "updated_at"])
+        project.save(update_fields=["state_code", "archived", "updated_at"])
 
 
 def add_project_participants(user, project_id, data):

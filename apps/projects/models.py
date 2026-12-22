@@ -46,6 +46,7 @@ class Project(models.Model):
     start_date = models.DateField(null=True, db_column="fecha_inicio")
     end_date = models.DateField(null=True, db_column="fecha_fin")
     available = models.BooleanField(default=False, db_column="disponible_por_area")
+    archived = models.BooleanField(default=False, db_column="archivado")
     worker_edit = models.BooleanField(default=False, db_column="trabajador_edita_tareas")
     worker_state = models.BooleanField(default=False, db_column="trabajador_cambia_estado")
     worker_create = models.BooleanField(default=False, db_column="trabajador_crea_tareas")
@@ -109,6 +110,7 @@ class Task(models.Model):
         "ProyectoEstado", null=True, blank=True, on_delete=models.PROTECT, db_column="estado_id", related_name="actividades"
     )
     priority = models.PositiveSmallIntegerField(null=True, default=3, db_column="prioridad")
+    archived = models.BooleanField(default=False, db_column="archivada")
     start_date = models.DateField(null=True, db_column="fecha_inicio")
     due_date = models.DateField(null=True, db_column="fecha_fin")
     estimated_minutes = models.PositiveIntegerField(null=True, blank=True, db_column="duracion_estimada_minutos")

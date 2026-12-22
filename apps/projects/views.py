@@ -55,7 +55,7 @@ from .services.lifecycle import reopen_project, set_project_lifecycle
 from .services.my_work import my_work_page, my_work_priorities, my_work_recent, my_work_summary, my_work_upcoming
 from .services.presentation import task_snapshot, task_snapshots
 from .services.projects import add_project_participants, archive_project, create_project, project_snapshot, set_project_contribution, set_project_member_role, update_project, worker_candidates
-from .services.tasks import change_task_state, create_task, edit_task, manage_dependency
+from .services.tasks import change_task_state, create_task, delete_task, edit_task, manage_dependency
 from .services.project_statuses import (
     create_project_estado,
     delete_project_estado,
@@ -376,6 +376,10 @@ class TaskDetailView(ProjectApiView):
         if hasattr(task, "calendar_receipt"):
             snapshot["calendar_receipt"] = task.calendar_receipt
         return Response(snapshot)
+
+    def delete(self, request, project_id, task_id):
+        delete_task(request.user, project_id, task_id)
+        return Response(status=204)
 
 
 class TaskTitleView(ProjectApiView):

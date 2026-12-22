@@ -29,7 +29,7 @@ def favorites(user):
     project_rows = ProjectFavorite.objects.filter(user=user, project__in=projects).values_list(
         "added_at", "id", "project_id", "project__name"
     )
-    tasks = TaskFavorite.objects.filter(user=user, task__project__in=projects)
+    tasks = TaskFavorite.objects.filter(user=user, task__project__in=projects, task__archived=False)
     if user.global_role != "ADMINISTRADOR":
         additional = TaskAssignee.objects.filter(worker_id=user.pk).values("task_id")
         tasks = tasks.filter(Q(task__responsible_id=user.pk) | Q(task_id__in=additional))

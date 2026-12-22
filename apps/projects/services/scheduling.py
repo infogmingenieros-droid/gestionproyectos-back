@@ -66,7 +66,7 @@ def validate_family(project, task):
         parent_start, parent_end = planned_window(Task.objects.get(pk=task.parent_id))
         if start and parent_start and (start < parent_start or parent_end and (start >= parent_end or end and end > parent_end)):
             raise ValidationError({"schedule": "La propuesta debe quedar dentro del calendario del padre."})
-    for child in Task.objects.filter(parent_id=task.pk) if task.pk else []:
+    for child in Task.objects.filter(parent_id=task.pk, archived=False) if task.pk else []:
         child_start, child_end = planned_window(child)
         if child_start and start and (child_start < start or end and (child_start >= end or child_end and child_end > end)):
             raise ValidationError({"schedule": "La propuesta dejaría subtareas fuera del calendario del padre."})

@@ -26,6 +26,7 @@ SESSION_COOKIE_SAMESITE = 'None'
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 INSTALLED_APPS = [
+    "apps.activities",
     "apps.organization",
     "apps.workers",
     "apps.teams",

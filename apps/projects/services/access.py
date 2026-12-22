@@ -55,7 +55,7 @@ def can_supervise_project(user, area_id, *, is_member, project_role):
 
 
 def visible_projects(user, *, assigned_only=False):
-    projects = Project.objects.exclude(state_code="ARCHIVADO")
+    projects = Project.objects.filter(archived=False).exclude(state_code="ARCHIVADO")
     if user.global_role == "ADMINISTRADOR":
         return projects
     if user.global_role != "TRABAJADOR":
@@ -104,6 +104,7 @@ def assigned_to(tasks, worker_id):
 
 
 def visible_tasks(user, tasks):
+    tasks = tasks.filter(archived=False)
     if user.global_role == "ADMINISTRADOR":
         return tasks
     assignments = TaskAssignee.objects.filter(task_id=OuterRef("pk"), worker_id=user.pk)
@@ -136,6 +137,14 @@ def require_task_permission(user, project, task, permission):
         raise PermissionDenied("No tienes permiso para modificar esta tarea")
     if not ProjectMember.objects.filter(project=project, worker_id=user.pk, active=True).exists():
         raise PermissionDenied("Se requiere participación activa en el proyecto")
+
+
+def require_task_deletion(user, project):
+    if user.global_role == "ADMINISTRADOR":
+        return
+    if ProjectMember.objects.filter(project=project, worker_id=user.pk, active=True).exists():
+        return
+    raise PermissionDenied("Solo el Administrador o los integrantes activos del proyecto pueden eliminar tareas")
 
 
 def can_create_tasks(user, project):

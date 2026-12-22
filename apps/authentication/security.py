@@ -1,6 +1,5 @@
 import hashlib
 import hmac
-from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
@@ -12,10 +11,9 @@ from rest_framework.permissions import BasePermission
 
 from apps.workers.models import Worker
 
-from .audit import record_auth_event
 from .models import AuthThrottle, AuthToken
-from .tokens import InvalidToken, decode_token, digest_token
 from .services.eligibility import account_eligible
+from .tokens import InvalidToken, decode_token, digest_token
 
 
 class AccessTokenAuthentication(BaseAuthentication):
@@ -27,7 +25,7 @@ class AccessTokenAuthentication(BaseAuthentication):
         if not header:
             return None
         if not header.startswith("Bearer "):
-            raise AuthenticationFailed("Credenciales no válidas")
+            raise AuthenticationFailed("El formato de autenticación no es válido.")
         try:
             claims = decode_token(header[7:], "access")
             token = header[7:]
@@ -47,15 +45,17 @@ class AccessTokenAuthentication(BaseAuthentication):
                 .get(pk=int(claims["sub"]))
             )
         except (InvalidToken, Worker.DoesNotExist, ValueError):
-            raise AuthenticationFailed("Credenciales no válidas") from None
+            raise AuthenticationFailed("La sesión no es válida o ya expiró.") from None
         if not user.token_valid:
-            raise AuthenticationFailed("Credenciales no válidas")
+            raise AuthenticationFailed("La sesión no es válida o ya expiró.")
         if not account_eligible(user):
-            raise AuthenticationFailed("Cuenta no autorizada")
+            raise AuthenticationFailed("Tu cuenta no tiene acceso autorizado.")
         return user, claims
 
 
 class IsAdministrator(BasePermission):
+    message = "No tienes permisos para realizar esta acción."
+
     def has_permission(self, request, view):
         return bool(request.user and request.user.is_authenticated and request.user.global_role == "ADMINISTRADOR")
 
@@ -63,66 +63,9 @@ class IsAdministrator(BasePermission):
 DAILY_SEND_LIMIT = 5
 
 
-def _throttle_key(email, scope):
-    source = f"{scope}:{email.strip().lower()}"
-    return hmac.new(settings.SECRET_KEY.encode(), source.encode(), hashlib.sha256).hexdigest()
-
-
 def _quota_key(scope, account):
     source = f"send:{scope}:{account}"
     return hmac.new(settings.SECRET_KEY.encode(), source.encode(), hashlib.sha256).hexdigest()
-
-
-def check_throttle(email, scope):
-    record = AuthThrottle.objects.filter(pk=_throttle_key(email, scope)).first()
-    if record and record.blocked_until and record.blocked_until > timezone.now():
-        wait = max(1, int((record.blocked_until - timezone.now()).total_seconds()))
-        minutes = (wait + 59) // 60
-        if minutes >= 120:
-            hours = (minutes + 59) // 60
-            wait_text = f"{hours} horas"
-        else:
-            wait_text = f"{minutes} {'minuto' if minutes == 1 else 'minutos'}"
-        raise Throttled(
-            wait=wait,
-            detail=f"Demasiados intentos fallidos: la cuenta está bloqueada. Espera {wait_text} o pide al administrador que la desbloquee.",
-        )
-
-
-def record_failure(email, scope):
-    key = _throttle_key(email, scope)
-    now = timezone.now()
-    block = timedelta(hours=settings.AUTH_BLOCK_HOURS)
-    with transaction.atomic():
-        record, _ = AuthThrottle.objects.select_for_update().get_or_create(key=key, defaults={"window_started_at": now})
-        if record.window_started_at < now - block:
-            record.failures = 0
-            record.window_started_at = now
-            record.blocked_until = None
-        record.failures += 1
-        if record.failures >= 5:
-            record.blocked_until = now + block
-        record.save(update_fields=["failures", "window_started_at", "blocked_until"])
-    if record.blocked_until:
-        record_auth_event(
-            "login_blocked",
-            account_id=email,
-            detail=f"failures={record.failures}",
-        )
-
-
-def clear_throttle(email, scope):
-    AuthThrottle.objects.filter(pk=_throttle_key(email, scope)).delete()
-
-
-def unlock_account(email):
-    if not email:
-        return False
-    deleted, _ = AuthThrottle.objects.filter(
-        pk=_throttle_key(email, "login"),
-        blocked_until__gt=timezone.now(),
-    ).delete()
-    return deleted > 0
 
 
 def consume_send_quota(scope, account):
