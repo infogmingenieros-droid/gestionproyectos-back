@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from django.db import connection
 from django.utils import timezone
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, ValidationError
 
 from apps.organization.models import Area
 from apps.publications.models import ProjectPublication, PublicationAssignment
@@ -18,6 +18,7 @@ from ..models import (
     ProjectFavorite,
     ProjectMember,
     ProjectTeam,
+    ProyectoEstado,
     RelationOption,
     Task,
     TaskActivity,
@@ -31,7 +32,7 @@ from ..services.quick_tasks import favorites, operate, undo
 
 class QuickTaskFixture(unittest.TestCase):
     tables = (Area, Worker, WorkerArea, Team, TeamMember, Project, ProjectFavorite, ProjectMember,
-              ProjectTeam, Task, ProjectPublication, PublicationAssignment, TaskAssignee, TaskDependency,
+              ProjectTeam, ProyectoEstado, Task, ProjectPublication, PublicationAssignment, TaskAssignee, TaskDependency,
               TaskRelation, TaskActivity, TaskFavorite, RelationOption)
 
     @classmethod
@@ -87,26 +88,48 @@ class TaskArchiveTests(QuickTaskFixture):
         self.assertEqual(TaskActivity.objects.filter(task=self.task).count(), 2)
 
     def test_permissions_and_deadline(self):
-        with self.assertRaises(PermissionDenied):
+        ProjectMember.objects.filter(project=self.project, worker=self.worker).update(active=False)
+        with self.assertRaises(NotFound):
             self.archive(self.worker)
-        Project.objects.filter(pk=self.project.pk).update(worker_edit=True)
+        ProjectMember.objects.filter(project=self.project, worker=self.worker).update(active=True)
         self.archive(self.worker)
         with self.assertRaises(NotFound):
             self.restore()
-        Project.objects.filter(pk=self.project.pk).update(worker_edit=False)
-        with self.assertRaises(PermissionDenied):
+        ProjectMember.objects.filter(project=self.project, worker=self.worker).update(active=False)
+        with self.assertRaises(NotFound):
             self.restore(self.worker)
-        Project.objects.filter(pk=self.project.pk).update(worker_edit=True)
+        ProjectMember.objects.filter(project=self.project, worker=self.worker).update(active=True)
         TaskActivity.objects.filter(task=self.task).update(created_at=timezone.now()-timedelta(seconds=11))
         with self.assertRaisesRegex(ValidationError, "venció"):
             self.restore(self.worker)
         self.assertTrue(Task.all_objects.get(pk=self.task.pk).archived)
 
-    def test_rejects_changes_and_children(self):
+    def test_tree_with_external_links_and_inactive_children(self):
         child = Task.objects.create(project=self.project, parent=self.task, name="Hija", state_code="PENDIENTE")
-        with self.assertRaisesRegex(ValidationError, "subtareas"):
-            self.archive()
-        Task.objects.filter(pk=child.pk).update(archived=True)
+        grandchild = Task.objects.create(project=self.project, parent=child, name="Nieta", state_code="PENDIENTE")
+        hidden = Task.objects.create(project=self.project, parent=child, name="Previa", archived=True, state_code="PENDIENTE")
+        outside = Task.objects.create(project=self.project, name="Externa", state_code="PENDIENTE")
+        TaskDependency.objects.create(project=self.project, predecessor=grandchild, successor=outside, dependency_type="SS")
+        link = TaskRelation.objects.create(project=self.project, left_task=child, right_task=outside, name="QA", name_key="qa")
+        self.archive(self.worker)
+        self.assertEqual(list(Task.objects.filter(project=self.project)), [outside])
+        self.assertFalse(TaskRelation.objects.filter(pk=link.pk).exists())
+        self.assertFalse(TaskDependency.objects.filter(project=self.project).exists())
+        self.restore(self.worker)
+        self.assertEqual(Task.objects.filter(project=self.project).count(), 4)
+        self.assertFalse(Task.objects.filter(pk=hidden.pk).exists())
+        self.assertEqual(TaskRelation.objects.get(pk=link.pk).name, "QA")
+        self.assertEqual(TaskDependency.objects.get(project=self.project).dependency_type, "SS")
+        self.key = uuid4()
+        self.task.refresh_from_db()
+        self.archive(self.worker)
+        Task.objects.filter(pk=outside.pk).update(name="Cambio externo")
+        with self.assertRaises(ValidationError):
+            self.restore(self.worker)
+        self.assertEqual(Task.objects.filter(project=self.project).count(), 1)
+        self.assertFalse(TaskRelation.objects.filter(pk=link.pk).exists())
+
+    def test_rejects_changes(self):
         Task.objects.filter(pk=self.task.pk).update(name="Otra")
         with self.assertRaisesRegex(ValidationError, "cambió"):
             self.archive()

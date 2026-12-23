@@ -46,6 +46,7 @@ class Project(models.Model):
     start_date = models.DateField(null=True, db_column="fecha_inicio")
     end_date = models.DateField(null=True, db_column="fecha_fin")
     available = models.BooleanField(default=False, db_column="disponible_por_area")
+    archived = models.BooleanField(default=False, db_column="archivado")
     worker_edit = models.BooleanField(default=False, db_column="trabajador_edita_tareas")
     worker_state = models.BooleanField(default=False, db_column="trabajador_cambia_estado")
     worker_create = models.BooleanField(default=False, db_column="trabajador_crea_tareas")
@@ -105,7 +106,6 @@ class ActiveTasks(models.Manager):
 class Task(models.Model):
     objects = ActiveTasks()
     all_objects = models.Manager()
-    archived = models.BooleanField(default=False, db_column="archivada")
     id = models.BigAutoField(primary_key=True)
     project = models.ForeignKey(Project, on_delete=models.DO_NOTHING, db_column="proyecto_id")
     parent = models.ForeignKey("self", null=True, on_delete=models.DO_NOTHING, db_column="padre_id")
@@ -113,7 +113,11 @@ class Task(models.Model):
     description = models.TextField(null=True, blank=True, db_column="descripcion")
     responsible = models.ForeignKey(Worker, null=True, on_delete=models.DO_NOTHING, db_column="responsable_id")
     state_code = models.CharField(max_length=20, db_column="estado_codigo")
+    estado = models.ForeignKey(
+        "ProyectoEstado", null=True, blank=True, on_delete=models.PROTECT, db_column="estado_id", related_name="actividades"
+    )
     priority = models.PositiveSmallIntegerField(null=True, default=3, db_column="prioridad")
+    archived = models.BooleanField(default=False, db_column="archivada")
     start_date = models.DateField(null=True, db_column="fecha_inicio")
     due_date = models.DateField(null=True, db_column="fecha_fin")
     estimated_minutes = models.PositiveIntegerField(null=True, blank=True, db_column="duracion_estimada_minutos")
@@ -132,7 +136,7 @@ class Task(models.Model):
     def quick_revision(self):
         values = [self.updated_at.isoformat(), self.name, self.description,
                   self.state_code, self.priority, self.responsible_id, self.estimated_minutes,
-                  self.archived, self.parent_id, str(self.start_date), str(self.due_date), str(self.progress)]
+                  self.archived, self.estado_id, self.parent_id, str(self.start_date), str(self.due_date), str(self.progress)]
         return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
     class Meta:
@@ -225,31 +229,26 @@ class Tema(models.Model):
         db_table = "tema"
 
 
-class ProjectTaskStatus(models.Model):
-    pk = models.CompositePrimaryKey("project_id", "code")
-    project = models.ForeignKey(Project, on_delete=models.DO_NOTHING, db_constraint=False, db_column="proyecto_id")
-    code = models.CharField(max_length=20, db_column="estado_codigo")
-    name = models.CharField(max_length=70, db_column="nombre")
-    position = models.PositiveSmallIntegerField(db_column="orden")
-    category = models.CharField(max_length=20, default="active", db_column="categoria")
-    tema = models.ForeignKey(Tema, on_delete=models.DO_NOTHING, db_constraint=False, db_column="tema_id", default=1)
+class ProyectoEstado(models.Model):
+    class Categoria(models.TextChoices):
+        NO_INICIADO = "NO_INICIADO", "No iniciado"
+        ACTIVO = "ACTIVO", "Activo"
+        CERRADO = "CERRADO", "Cerrado"
+
+    id = models.BigAutoField(primary_key=True)
+    project = models.ForeignKey(
+        Project, on_delete=models.CASCADE, db_constraint=False, db_column="proyecto_id", related_name="estados"
+    )
+    nombre = models.CharField(max_length=60)
+    categoria = models.CharField(max_length=20, choices=Categoria.choices, default=Categoria.ACTIVO)
+    color = models.CharField(max_length=20, default="#6b7280")
+    icono = models.CharField(max_length=50, default="circle-dashed")
+    orden = models.PositiveSmallIntegerField(default=1)
 
     class Meta:
-        db_table = "proyecto_estado_actividad"
-        ordering = ["position", "code"]
-        constraints = [
-            models.UniqueConstraint(fields=["project", "name"], name="uq_proyecto_estado_nombre"),
-            models.UniqueConstraint(fields=["project", "position"], name="uq_proyecto_estado_orden"),
-        ]
-
-
-class TaskStateDefinition(models.Model):
-    code = models.CharField(primary_key=True, max_length=20, db_column="estado_codigo")
-    project = models.ForeignKey(Project, on_delete=models.DO_NOTHING, db_constraint=False, db_column="proyecto_id")
-    category = models.CharField(max_length=20, db_column="categoria")
-
-    class Meta:
-        db_table = "estado_actividad_definicion"
+        managed = False
+        db_table = "proyecto_estado"
+        ordering = ["orden", "id"]
 
 
 class TaskStatusTemplate(models.Model):

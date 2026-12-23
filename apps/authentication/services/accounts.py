@@ -14,9 +14,9 @@ from apps.organization.models import Area
 from apps.workers.models import ROLES, Worker, WorkerArea
 from apps.workers.services.areas import area_summary, authorized_areas
 
+from ..audit import record_auth_event
 from ..mail import DeliveryError, send_link
 from ..models import AuthToken, Invitation, RecoveryRequest
-from ..audit import record_auth_event
 from ..security import consume_send_quota
 from ..serializers import PasswordSerializer
 from ..tokens import InvalidToken, consume_stored, decode_token, digest_token, inspect_stored, issue_stored
@@ -25,7 +25,7 @@ from .eligibility import account_eligible
 
 class InvitationConflict(APIException):
     status_code = 409
-    default_detail = "Hay un envío en curso. Espera unos segundos y vuelve a intentarlo"
+    default_detail = "Hay un envío en curso. Espera unos segundos y vuelve a intentarlo."
 
 
 class InvitationDeliveryError(APIException):
@@ -98,9 +98,9 @@ def deliver_invitation(user_id, actor):
     with transaction.atomic():
         user = Worker.objects.select_for_update().filter(pk=user_id).first()
         if user is None or user.active or user.has_usable_password() or not user.email or not user.global_role:
-            raise ValidationError({"detail": "La cuenta pendiente no está disponible"})
+            raise ValidationError({"detail": "La cuenta pendiente no está disponible."})
         if not authorized_areas(user).exists():
-            raise ValidationError({"detail": "La cuenta no tiene áreas activas disponibles"})
+            raise ValidationError({"detail": "La cuenta no tiene áreas activas disponibles."})
         invitation, _ = Invitation.objects.get_or_create(
             user=user, defaults={"created_by": actor, "email_digest": email_digest(user.email)}
         )
@@ -225,7 +225,7 @@ def link_details(token, purpose):
 
 def validate_link_password(data, purpose):
     if not isinstance(data, Mapping):
-        raise ValidationError({"detail": "Se requiere un objeto de datos"})
+        raise ValidationError({"detail": "Se requiere un objeto de datos."})
     user = link_account(data.get("token", ""), purpose)
     serializer = PasswordSerializer(data=data, context={"user": user})
     serializer.is_valid(raise_exception=True)
@@ -234,7 +234,7 @@ def validate_link_password(data, purpose):
 
 def complete_password(data, purpose):
     if not isinstance(data, Mapping):
-        raise ValidationError({"detail": "Se requiere un objeto de datos"})
+        raise ValidationError({"detail": "Se requiere un objeto de datos."})
     claims = decode_token(data.get("token", ""), purpose)
     with transaction.atomic():
         Worker.objects.select_for_update().get(pk=int(claims["sub"]))
@@ -249,4 +249,4 @@ def complete_password(data, purpose):
         if purpose == "reset":
             RecoveryRequest.objects.filter(user=user, resolved_at__isnull=True).update(resolved_at=timezone.now())
             record_auth_event("recovery_reset_completed", account_id=user.pk)
-        AuthToken.objects.filter(user=user, consumed_at__isnull=True).update(consumed_at=timezone.now())
+        AuthToken.objects.filter(user=user, consumed_at__isnull=True).update(consumed_at=timezone.now())

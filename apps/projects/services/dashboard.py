@@ -16,7 +16,7 @@ from django.db.models import (
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
-from ..models import ProjectTaskStatus, Task, TaskAssignee, TaskDependency, TaskState
+from ..models import ProyectoEstado, Task, TaskAssignee, TaskDependency, TaskState
 from .access import assigned_to, visible_projects, visible_tasks
 from .lifecycle import area_projects
 from .scheduling import CALENDAR_ZONE
@@ -58,14 +58,14 @@ def state_distribution(tasks):
         return []
     codes = {row["state_code"] for row in counts}
     names = dict(TaskState.objects.filter(code__in=codes).values_list("code", "name"))
-    labels = {(pid, code): name for pid, code, name in ProjectTaskStatus.objects.filter(
-        project_id__in=tasks.values("project_id"), code__in=codes
-    ).values_list("project_id", "code", "name")}
+    labels = dict(
+        ProyectoEstado.objects.filter(project_id__in=tasks.values("project_id")).values_list("id", "nombre")
+    )
     grouped = Counter()
-    for row in counts:
+    for row in tasks.order_by().values("estado_id", "state_code").annotate(count=Count("id")):
         code = row["state_code"]
-        name = labels.get((row["project_id"], code), STANDARD_NAMES.get(code, names.get(code, code)))
-        grouped[code, name] += row["count"]
+        name = labels.get(row["estado_id"], STANDARD_NAMES.get(code, names.get(code, code)))
+        grouped[str(row["estado_id"] or code), name] += row["count"]
     return [{"code": code, "name": name, "count": count}
             for (code, name), count in sorted(grouped.items())]
 

@@ -14,12 +14,12 @@ from ..models import (
     ProjectFavorite,
     ProjectMember,
     ProjectRequirement,
-    ProjectTaskStatus,
     ProjectTeam,
 )
 from .access import can_create_tasks, require_admin, supervises_project
 from .audit import audit_actor
 from .lifecycle import change_project_state, editable_project, lifecycle_fields
+from .project_statuses import create_default_estados, estados_for_project, status_payload
 from .statuses import status_configuration
 
 
@@ -81,6 +81,7 @@ def project_snapshot(project, user, detailed=False, *, areas=None, create_tasks=
         ]
         result["requirements"] = list(ProjectRequirement.objects.filter(project=project).values("id", "name", "kind"))
         result["task_states"] = status_configuration(project, user, full=False)
+        result["estados"] = [status_payload(estado) for estado in estados_for_project(project)]
     return result
 
 
@@ -138,7 +139,6 @@ def set_project_member_role(user, project_id, worker_id, role):
 
 
 def create_project(user, data):
-    from .statuses import resolve_states
     from .teams import team_options
     require_admin(user)
     if len(data.get("area_ids", [])) != 1:
@@ -146,7 +146,6 @@ def create_project(user, data):
     area_id = data["area_ids"][0]
     end_date = data.get("end_date")
     with audit_actor(user), transaction.atomic():
-        ProjectTaskStatus.objects.exists()
         start_date = timezone.localdate()
         if end_date is not None and end_date < start_date:
             raise ValidationError({"end_date": "La fecha final no puede ser anterior al inicio"})
@@ -183,9 +182,7 @@ def create_project(user, data):
             member_ids.add(user.pk)
         ProjectMember.objects.bulk_create([ProjectMember(project=project, worker=worker) for worker in workers if worker.pk != user.pk])
         ProjectTeam.objects.bulk_create([ProjectTeam(project=project, team_id=pk) for pk in team_ids])
-        if "initial_task_states" in data:
-            resolved, _ = resolve_states(project, [{**state, "code": f"draft_{index}"} for index, state in enumerate(data["initial_task_states"])])
-            ProjectTaskStatus.objects.bulk_create([ProjectTaskStatus(project=project, position=index, **state) for index, state in enumerate(resolved)])
+        create_default_estados(project, data.get("initial_task_states"))
     return project
 
 
@@ -251,8 +248,9 @@ def archive_project(user, project_id):
     with audit_actor(user), transaction.atomic():
         project = project_for_user(user, project_id, lock=True)
         project.state_code = "ARCHIVADO"
+        project.archived = True
         project.updated_at = timezone.now()
-        project.save(update_fields=["state_code", "updated_at"])
+        project.save(update_fields=["state_code", "archived", "updated_at"])
 
 
 def add_project_participants(user, project_id, data):

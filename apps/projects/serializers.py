@@ -6,7 +6,7 @@ from rest_framework import serializers
 from apps.authentication.serializers import StrictSerializer
 from apps.pagination import ListQuerySerializer
 
-from .services.state_categories import CATEGORIES
+ACCEPTED_CATEGORIES = ("NO_INICIADO", "ACTIVO", "CERRADO", "not_started", "active", "done", "closed")
 
 
 class ProjectContributionSerializer(StrictSerializer):
@@ -31,9 +31,11 @@ class LabelSerializer(StrictSerializer):
 
 
 class InitialTaskStateSerializer(StrictSerializer):
-    name = serializers.CharField(max_length=70)
-    category = serializers.ChoiceField(choices=("not_started", "active", "done", "closed"))
-    tema_id = serializers.IntegerField(min_value=1)
+    name = serializers.CharField(max_length=60)
+    category = serializers.ChoiceField(choices=ACCEPTED_CATEGORIES)
+    color = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    icono = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    tema_id = serializers.IntegerField(min_value=1, required=False)
 
 
 class ProjectCreateSerializer(StrictSerializer):
@@ -132,7 +134,8 @@ class TaskCreateSerializer(StrictSerializer):
     schedule = TaskScheduleSerializer(required=False)
     name = serializers.CharField(max_length=180)
     description = serializers.CharField(max_length=10000, required=False, allow_blank=True, default="")
-    state_code = serializers.CharField(max_length=20)
+    state_code = serializers.CharField(max_length=60, required=False)
+    estado_id = serializers.IntegerField(min_value=1, required=False)
     priority = serializers.IntegerField(min_value=1, max_value=4, required=False, allow_null=True)
     due_date = serializers.DateField(required=False, allow_null=True)
     start_date = serializers.DateField(required=False)
@@ -172,7 +175,8 @@ class TaskEditSerializer(StrictSerializer):
     labels = LabelSerializer(many=True, required=False, max_length=50)
     specialty_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, max_length=50)
     retained_label_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), required=False, max_length=50)
-    state_code = serializers.CharField(max_length=20, required=False)
+    state_code = serializers.CharField(max_length=60, required=False)
+    estado_id = serializers.IntegerField(min_value=1, required=False)
     reason = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
 
     def validate(self, attrs):
@@ -195,8 +199,14 @@ class TaskEditSerializer(StrictSerializer):
 
 
 class TaskStateSerializer(StrictSerializer):
-    state_code = serializers.CharField(max_length=20)
+    state_code = serializers.CharField(max_length=60, required=False)
+    estado_id = serializers.IntegerField(min_value=1, required=False)
     reason = serializers.CharField(max_length=500, required=False, allow_blank=True, default="")
+
+    def validate(self, attrs):
+        if not attrs.get("state_code") and attrs.get("estado_id") is None:
+            raise serializers.ValidationError({"estado_id": "Indica el estado de la actividad."})
+        return attrs
 
 
 class TaskTitleSerializer(StrictSerializer):
@@ -242,6 +252,7 @@ class TaskMoveSerializer(TaskStateSerializer):
     expected_revision = serializers.CharField(min_length=64, max_length=64)
 
     def validate(self, attrs):
+        attrs = super().validate(attrs)
         if attrs["mode"] == "hierarchy" and "parent_id" not in attrs:
             raise serializers.ValidationError({"parent_id": "Indica el padre de destino"})
         if attrs["mode"] == "state" and "parent_id" in attrs:
@@ -271,24 +282,84 @@ class TaskRelationSerializer(StrictSerializer):
     name = serializers.CharField(max_length=70)
 
 
+class ProyectoEstadoSerializer(StrictSerializer):
+    id = serializers.IntegerField(read_only=True)
+    proyecto_id = serializers.IntegerField(read_only=True)
+    nombre = serializers.CharField(max_length=60)
+    categoria = serializers.ChoiceField(choices=("NO_INICIADO", "ACTIVO", "CERRADO"))
+    color = serializers.CharField(max_length=20)
+    icono = serializers.CharField(max_length=50)
+    orden = serializers.IntegerField(min_value=0)
+    task_count = serializers.IntegerField(min_value=0, read_only=True, required=False)
+
+
+class ProyectoEstadoCreateSerializer(StrictSerializer):
+    nombre = serializers.CharField(max_length=60)
+    categoria = serializers.ChoiceField(choices=ACCEPTED_CATEGORIES)
+    color = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    icono = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    orden = serializers.IntegerField(min_value=0, required=False)
+
+
+class ProyectoEstadoPatchSerializer(StrictSerializer):
+    nombre = serializers.CharField(max_length=60, required=False)
+    categoria = serializers.ChoiceField(choices=ACCEPTED_CATEGORIES, required=False)
+    color = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    icono = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    orden = serializers.IntegerField(min_value=0, required=False)
+
+    def validate(self, attrs):
+        if not attrs:
+            raise serializers.ValidationError({"detail": "Indica al menos un campo para actualizar."})
+        return attrs
+
+
+class ProyectoEstadoBulkItemSerializer(StrictSerializer):
+    id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    client_key = serializers.CharField(max_length=64, required=False, allow_blank=True, default="")
+    nombre = serializers.CharField(max_length=60)
+    categoria = serializers.ChoiceField(choices=ACCEPTED_CATEGORIES)
+    color = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    icono = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    orden = serializers.IntegerField(min_value=0, required=False)
+
+
+class ProyectoEstadoBulkSerializer(StrictSerializer):
+    states = ProyectoEstadoBulkItemSerializer(many=True, allow_empty=False, max_length=50)
+    replacements = serializers.DictField(
+        child=serializers.CharField(max_length=120),
+        required=False,
+        default=dict,
+    )
+
+
+class ProyectoEstadoDeleteSerializer(StrictSerializer):
+    replacement_estado_id = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+
+
 class ProjectTaskStatusSerializer(StrictSerializer):
-    code = serializers.CharField(max_length=20)
-    name = serializers.CharField(max_length=70)
-    category = serializers.ChoiceField(choices=("not_started", "active", "done", "closed"), required=False)
+    id = serializers.IntegerField(min_value=1, required=False)
+    code = serializers.CharField(max_length=60)
+    name = serializers.CharField(max_length=60)
+    category = serializers.ChoiceField(choices=ACCEPTED_CATEGORIES, required=False)
+    color = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    icono = serializers.CharField(max_length=50, required=False, allow_blank=True)
     tema_id = serializers.IntegerField(min_value=1, required=False)
     tema = serializers.DictField(read_only=True)
 
 
 class StateReassignmentSerializer(StrictSerializer):
-    source = serializers.CharField(max_length=20)
-    target = serializers.CharField(max_length=20)
+    source = serializers.CharField(max_length=60)
+    target = serializers.CharField(max_length=60)
     reason = serializers.CharField(max_length=500, allow_blank=True, default="")
 
 
 class TemplateStateSerializer(StrictSerializer):
-    name = serializers.CharField(max_length=70)
-    category = serializers.ChoiceField(choices=("not_started", "active", "done", "closed"))
-    tema_id = serializers.IntegerField(min_value=1)
+    name = serializers.CharField(max_length=60)
+    category = serializers.ChoiceField(choices=ACCEPTED_CATEGORIES)
+    color = serializers.CharField(max_length=20, required=False, allow_blank=True)
+    icono = serializers.CharField(max_length=50, required=False, allow_blank=True)
+    tema_id = serializers.IntegerField(min_value=1, required=False)
 
 
 class TaskStatusTemplateSerializer(StrictSerializer):
@@ -308,6 +379,11 @@ class ProjectTaskConfigurationSerializer(StrictSerializer):
     revision = serializers.CharField(min_length=64, max_length=64)
     states = ProjectTaskStatusSerializer(many=True, required=False, default=list, max_length=50)
     reassignments = StateReassignmentSerializer(many=True, default=list, max_length=50)
+    replacements = serializers.DictField(
+        child=serializers.CharField(max_length=120),
+        required=False,
+        default=dict,
+    )
 
     def validate(self, attrs):
         states = attrs["states"]
@@ -492,8 +568,8 @@ class MyWorkTasksQuerySerializer(ListQuerySerializer):
         codes = [code for code in value.split(",") if code]
         if not codes:
             return None
-        if len(codes) > len(CATEGORIES) or len(set(codes)) != len(codes) or any(
-            code not in CATEGORIES for code in codes
+        if len(codes) > len(ACCEPTED_CATEGORIES) or len(set(codes)) != len(codes) or any(
+            code not in ACCEPTED_CATEGORIES for code in codes
         ):
             raise serializers.ValidationError("Selecciona categorías válidas sin duplicados")
         return codes

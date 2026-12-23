@@ -15,7 +15,7 @@ from apps.publications.models import (
 from apps.teams.models import Team, TeamMember
 from apps.workers.models import Worker, WorkerArea
 
-from ..models import Project, ProjectFavorite, ProjectMember, ProjectTeam, Task
+from ..models import Project, ProjectFavorite, ProjectMember, ProjectTeam, ProyectoEstado, Task
 from ..services.access import project_for_user
 from ..services.dashboard import portfolio
 from ..services.lifecycle import (
@@ -30,7 +30,7 @@ from ..services.projects import project_snapshots
 
 class ProjectStateTests(unittest.TestCase):
     tables = (Area, Worker, WorkerArea, Team, TeamMember, Project, ProjectFavorite, ProjectMember,
-              ProjectTeam, Task, ProjectPublication, PublicationAssignment)
+              ProjectTeam, ProyectoEstado, Task, ProjectPublication, PublicationAssignment)
 
     @classmethod
     def setUpClass(cls):

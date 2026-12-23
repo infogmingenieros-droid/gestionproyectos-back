@@ -2,12 +2,13 @@ from collections import defaultdict
 from django.db.models import Q
 
 from ..models import CLOSED_PROJECT_STATES, ProjectMember, TaskActivity, TaskAssignee, TaskDependency, TaskLabel
-from .statuses import configured_states
+from .project_statuses import estados_for_project, status_configuration_item, status_payload
 from .scheduling import dependency_contract, schedule_value
 
 
 def task_snapshots(tasks, project, user, *, with_order=True):
     from .ordering import order_context
+
     tasks = list(tasks)
     if not tasks:
         return []
@@ -47,14 +48,10 @@ def task_snapshots(tasks, project, user, *, with_order=True):
             )
         )
     )
-    definitions = configured_states(project)
-    states = {state["code"]: state["name"] for state in definitions}
-    metadata = {state["code"]: state for state in definitions}
-    transitions_by_state = defaultdict(list)
-    for source in {task.state_code for task in tasks}:
-        for target in states:
-            if source != target:
-                transitions_by_state[source].append({"target": target, "reason_required": False})
+    estado_rows = estados_for_project(project)
+    estados_by_id = {state.pk: state for state in estado_rows}
+    metadata_by_id = {state.pk: status_configuration_item(state) for state in estado_rows}
+    all_target_ids = [str(state.pk) for state in estado_rows]
     labels = defaultdict(list)
     assignees = defaultdict(dict)
     for task in tasks:
@@ -68,7 +65,9 @@ def task_snapshots(tasks, project, user, *, with_order=True):
             "id": assignment.worker_id,
             "name": f"{assignment.worker.first_names} {assignment.worker.last_names}",
         }
-    for label in TaskLabel.objects.filter(task__in=tasks).values("task_id", "id", "requirement_id", "name", "kind", "specialty_id", "specialty__name"):
+    for label in TaskLabel.objects.filter(task__in=tasks).values(
+        "task_id", "id", "requirement_id", "name", "kind", "specialty_id", "specialty__name"
+    ):
         specialty_name = label.pop("specialty__name")
         if specialty_name is not None:
             label["name"] = specialty_name
@@ -92,47 +91,75 @@ def task_snapshots(tasks, project, user, *, with_order=True):
     )
     for task_id, actor_name in creation_events:
         creators.setdefault(task_id, actor_name.strip() or None)
-    snapshots = [
-        task_snapshot_from_context(
-            task, user, states, labels[task.pk], dependencies_by_task[task.pk],
-            transitions_by_state[task.state_code], admin=admin, terminal=terminal, manageable=manageable,
-            member=member, supervises=supervises,
-            worker_edit=project.worker_edit, worker_state=project.worker_state, can_create=can_create,
+
+    snapshots = []
+    for task in tasks:
+        estado = estados_by_id.get(task.estado_id)
+        metadata = metadata_by_id.get(task.estado_id, {})
+        current_key = str(task.estado_id) if task.estado_id is not None else task.state_code
+        transitions = [
+            {"target": target_id, "reason_required": False}
+            for target_id in all_target_ids
+            if target_id != current_key
+        ]
+        snapshot = task_snapshot_from_context(
+            task,
+            user,
+            labels[task.pk],
+            dependencies_by_task[task.pk],
+            transitions,
+            admin=admin,
+            terminal=terminal,
+            manageable=manageable,
+            member=member,
+            supervises=supervises,
+            worker_edit=project.worker_edit,
+            worker_state=project.worker_state,
+            can_create=can_create,
             assignees=list(sorted(assignees[task.pk].values(), key=lambda worker: worker["id"])),
-            metadata=metadata.get(task.state_code, {}),
+            estado=estado,
+            metadata=metadata,
         )
-        for task in tasks
-    ]
-    for snapshot in snapshots:
         snapshot["created_by_name"] = creators.get(snapshot["id"])
         snapshot["dependency_links"] = links_by_task[snapshot["id"]]
         snapshot["move_revision"] = move_revision
         snapshot["manual_position"] = str(positions[snapshot["id"]]) if snapshot["id"] in positions else None
         snapshot["move_targets"] = (
-            [target for target in states if target != snapshot["state_code"]]
+            [target_id for target_id in all_target_ids if target_id != current_key]
             if snapshot["permissions"]["state"]
             else []
         )
+        snapshots.append(snapshot)
     return snapshots
 
 
 def task_snapshot_from_context(
-    task, user, states, labels, dependencies, transitions, *, admin, terminal, manageable,
-    member, supervises, worker_edit, worker_state, can_create, assignees, metadata,
+    task, user, labels, dependencies, transitions, *, admin, terminal, manageable,
+    member, supervises, worker_edit, worker_state, can_create, assignees, estado, metadata,
 ):
     assigned = any(worker["id"] == user.pk for worker in assignees)
     can_edit = not terminal and (supervises or (assigned and member and worker_edit))
     can_state = not terminal and (supervises or (assigned and member and worker_state))
+    estado_data = status_payload(estado) if estado is not None else None
+    tema = (
+        {"id": estado.pk, "color": estado.color, "icono": estado.icono}
+        if estado is not None
+        else metadata.get("tema")
+    )
+    category = estado.categoria if estado is not None else metadata.get("category")
     return {
         "id": task.pk,
         "parent_id": task.parent_id,
         "name": task.name,
         "description": task.description or "",
+        "estado_id": task.estado_id,
+        "estado": estado_data,
         "state_code": task.state_code,
-        "state_name": states.get(task.state_code, task.state_code),
-        "state_category": metadata.get("category"),
-        "state_tema_id": metadata.get("tema_id"),
-        "state_tema": metadata.get("tema"),
+        "state_name": estado.nombre if estado is not None else task.state_code,
+        "state_category": category,
+        "state_tema_id": estado.pk if estado is not None else metadata.get("tema_id"),
+        "state_tema": tema,
+        "state_color": tema.get("color") if isinstance(tema, dict) else None,
         "priority": task.priority,
         "created_at": task.created_at,
         "updated_at": task.updated_at,
@@ -154,9 +181,10 @@ def task_snapshot_from_context(
             "edit": can_edit,
             "state": can_state,
             "assign": not terminal and supervises,
-            "create_child": can_create and (supervises or assigned) and metadata.get("category") not in ("done", "closed"),
+            "create_child": can_create and (supervises or assigned) and category not in ("CERRADO", "done", "closed"),
             "dependencies": manageable,
             "relations": manageable,
+            "delete": not terminal and (admin or member),
         },
     }
 

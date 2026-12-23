@@ -36,13 +36,13 @@ def serve():
             if model._meta.db_table not in connection.introspection.table_names():
                 editor.create_model(model)
 
-    fixture.area.name = "Ingeniería · pruebas aisladas"
+    fixture.area.name = "Ingeniería - pruebas aisladas"
     fixture.area.save(update_fields=["name"])
     second = fixture.account("second", "TRABAJADOR", fixture.area)
     for user, name in ((fixture.admin, "Administrador de pruebas"), (fixture.worker, "Ángela QA"), (second, "José QA")):
         user.worker.first_names = name
         user.worker.save(update_fields=["first_names"])
-    project = fixture.assigned_project(name="Detalle de tareas · QA", worker_edit=True, worker_contribute=True)
+    project = fixture.assigned_project(name="Detalle de tareas - QA", worker_edit=True, worker_contribute=True)
     project.start_date = timezone.localdate() - timedelta(days=14)
     project.save(update_fields=["start_date"])
     ProjectMember.objects.create(project=project, worker=second.worker, active=True)
@@ -63,7 +63,7 @@ def serve():
     Task.objects.filter(project=project).update(start_date=project.start_date)
     readonly = fixture.assigned_project(name="Proyecto de solo lectura")
     readonly_task = fixture.task(readonly, name="Consulta sin modificación", responsible_id=fixture.worker.worker_id)
-    scrum = fixture.assigned_project(name="Scrum · categoría funcional", worker_edit=True, worker_contribute=True)
+    scrum = fixture.assigned_project(name="Scrum - categoría funcional", worker_edit=True, worker_contribute=True)
     states = fixture.apply(scrum, fixture.preset(scrum, "scrum")).json()["states"]
     scrum_parent = fixture.task(scrum, name="Sprint sintético", state_code=states[0]["code"], due_date=None)
     scrum_child = fixture.task(scrum, parent_id=scrum_parent.pk, name="COMPLETADO aún activo", state_code=states[3]["code"], responsible_id=fixture.worker.worker_id, due_date=None)

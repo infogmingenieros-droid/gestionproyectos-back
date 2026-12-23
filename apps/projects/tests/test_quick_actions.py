@@ -40,14 +40,11 @@ class QuickActionsTests(QuickTaskFixture):
             manage_relation(user, p.pk, a.pk, {"target_id": outsider.pk, "name": "Revisión"})
         a.refresh_from_db()
         with self.assertRaises(PermissionDenied):
-            operate(self.worker, p.pk, a.pk, uuid4(), "archive", task_revision(a))
-        with self.assertRaisesRegex(ValidationError, "dependencias"):
-            self.archive()
-        self.assertEqual(TaskDependency.objects.get().dependency_type, "FS")
-        manage_dependency(user, p.pk, b.pk, a.pk, remove=True)
-        a.refresh_from_db()
-        with self.assertRaisesRegex(ValidationError, "relaciones"):
-            self.archive()
+            operate(self.worker, p.pk, a.pk, uuid4(), "unschedule", task_revision(a))
+        self.archive()
+        self.assertFalse(TaskDependency.objects.filter(project=p).exists())
+        self.restore()
+        self.assertEqual(TaskDependency.objects.get(project=p).dependency_type, "FS")
         self.assertEqual(TaskRelation.objects.filter(project=p).count(), 2)
         self.assertEqual(len(favorites(user)), 1)
 

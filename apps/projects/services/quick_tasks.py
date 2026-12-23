@@ -12,12 +12,11 @@ from ..models import (
     Task,
     TaskActivity,
     TaskAssignee,
-    TaskDependency,
     TaskFavorite,
-    TaskRelation,
 )
 from .access import (
     project_for_user,
+    require_task_deletion,
     require_task_permission,
     task_for_user,
     visible_projects,
@@ -25,7 +24,7 @@ from .access import (
 from .audit import audit_actor, record_activity
 from .lifecycle import area_projects
 from .scheduling import SCHEDULE_FIELDS, validate_family, validate_incident
-from .tasks import editable_project, validate_dates
+from .tasks import archive_tree, editable_project, restore_tree, validate_dates
 
 
 def favorites(user):
@@ -58,25 +57,14 @@ def task_revision(task):
 
 def _operation_task(user, project, task_id, action):
     if action == "archive":
+        require_task_deletion(user, project)
         task = Task.all_objects.select_for_update().filter(project=project, pk=task_id).first()
         if not task:
             raise NotFound()
-    else:
-        task = task_for_user(user, project, task_id, lock=True)
+        return task
+    task = task_for_user(user, project, task_id, lock=True)
     require_task_permission(user, project, task, "worker_edit")
     return task
-
-
-def _archive(task):
-    if Task.objects.filter(parent=task).exists():
-        raise ValidationError("Resuelve las subtareas antes de eliminar la tarea.")
-    if TaskDependency.objects.filter(Q(predecessor=task) | Q(successor=task)).exists():
-        raise ValidationError("Retira las dependencias antes de eliminar la tarea.")
-    if TaskRelation.objects.filter(Q(left_task=task) | Q(right_task=task)).exists():
-        raise ValidationError("Retira las relaciones antes de eliminar la tarea.")
-    task.archived = True
-    task.updated_at = timezone.now()
-    task.save(update_fields=["archived", "updated_at"])
 
 
 UNDO_WINDOW = timedelta(seconds=10)
@@ -125,13 +113,13 @@ def operate(user, project_id, task_id, key, action, revision):
             _operation_task(user, project, task_id, action)
             undo_id = _operation_id(user, project_id, task_id, key, undoing=True)
             return _receipt(previous, key, _was_undone(previous, undo_id))
-        task = task_for_user(user, project, task_id, lock=True)
+        task = _operation_task(user, project, task_id, action)
+        if task.archived:
+            raise NotFound("Tarea no disponible")
         if task_revision(task) != revision:
             raise ValidationError("La tarea cambió. Vuelve a abrir el menú.")
-        require_task_permission(user, project, task, "worker_edit")
         if action == "archive":
-            _archive(task)
-            before = {}
+            before = archive_tree(project, task, reversible=True)
         elif action == "unschedule":
             if task.start_date is None:
                 raise ValidationError("La tarea ya está desprogramada.")
@@ -175,12 +163,8 @@ def undo(user, project_id, task_id, key, token):
         if task_revision(task) != event.new_value["revision"]:
             raise ValidationError("La tarea cambió después de la operación.")
         if event.action == "archive":
-            if not task.archived or (task.parent_id and not Task.objects.filter(pk=task.parent_id).exists()):
-                raise ValidationError("Primero restaura la tarea padre.")
             validate_dates(project, task.start_date, task.due_date, task.parent, task)
-            validate_family(project, task)
-            task.archived = False
-            fields = ["archived"]
+            restore_tree(project, event.old_value)
         else:
             original = Task.objects.get(pk=task.pk)
             for field in SCHEDULE_FIELDS:
@@ -190,6 +174,6 @@ def undo(user, project_id, task_id, key, token):
             validate_family(project, task)
             validate_incident(task, previous=original)
             fields = list(SCHEDULE_FIELDS)
-        task.updated_at = timezone.now()
-        task.save(update_fields=[*fields, "updated_at"])
+            task.updated_at = timezone.now()
+            task.save(update_fields=[*fields, "updated_at"])
         record_activity(task, "undo_" + event.action)

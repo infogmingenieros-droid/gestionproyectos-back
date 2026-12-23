@@ -10,7 +10,6 @@ from apps.workers.services.access import eligible_workers_in_outer_project_area
 from ..models import CLOSED_PROJECT_STATES, Project, ProjectMember, ProjectTeam, Task
 from .access import project_for_user, require_admin
 from .audit import audit_actor
-from .state_categories import task_category_rules
 
 LIFECYCLE_STATES = {"COMPLETADO": "concluded", "INCONCLUSO": "cancelled", "ARCHIVADO": "cancelled"}
 
@@ -21,7 +20,7 @@ def editable_project(project):
 
 
 def with_project_state(projects):
-    tasks = Task.objects.filter(project_id=OuterRef("pk"))
+    tasks = Task.objects.filter(project_id=OuterRef("pk"), archived=False)
     publications = open_publications().filter(project_id=OuterRef("pk"))
     return projects.annotate(effective_state=Case(
         When(~Q(state_code="PENDIENTE"), then=F("state_code")),
@@ -96,7 +95,7 @@ def change_project_state(user, project_id, target):
         project = project_for_user(user, project_id, lock=True)
         editable_project(project)
         if target == "PENDIENTE":
-            if Task.objects.filter(project=project).exists():
+            if Task.objects.filter(project=project, archived=False).exists():
                 raise ValidationError({"state_code": "Un proyecto con tareas debe permanecer en curso."})
             if not open_publications().filter(project=project).exists():
                 raise ValidationError({"state_code": "Primero abre una convocatoria en Publicaciones."})
@@ -127,17 +126,17 @@ def reopen_project(user, project_id, area_id):
 
 
 def _project_has_open_tasks(project):
-    categories = task_category_rules(project)
-    return any(
-        categories.get(code, "active") != "closed"
-        for code in Task.objects.filter(project_id=project.pk).values_list("state_code", flat=True)
+    return (
+        Task.objects.filter(project_id=project.pk, archived=False)
+        .exclude(estado__categoria="CERRADO")
+        .exists()
     )
 
 
 def _project_has_completed_leaf(project):
-    children = Task.objects.filter(parent_id=OuterRef("pk"))
+    children = Task.objects.filter(parent_id=OuterRef("pk"), archived=False)
     return (
-        Task.objects.filter(project_id=project.pk)
+        Task.objects.filter(project_id=project.pk, archived=False)
         .exclude(state_code="CANCELADA")
         .filter(~Exists(children))
         .exists()
@@ -182,7 +181,7 @@ def _conclude_project(user, project_id, *, allow_existing_work=False):
             return project
         editable_project(project)
         if allow_existing_work and project.state_code == "PENDIENTE":
-            if not Task.objects.filter(project=project).exists():
+            if not Task.objects.filter(project=project, archived=False).exists():
                 raise ValidationError({"lifecycle_state": "El proyecto debe tener tareas antes de concluirlo."})
             start_project(project)
         _validate_project_completion(project)

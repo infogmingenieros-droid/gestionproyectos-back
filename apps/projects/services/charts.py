@@ -3,45 +3,43 @@ from collections import defaultdict
 from django.utils import timezone
 
 from .access import project_for_user, tasks_for_user
-from .statuses import configured_states, CATEGORY_NAMES
+from .project_statuses import CATEGORIES, CATEGORY_LABELS, estados_for_project
 
 
-def _state_category(state_map, code):
-    state = state_map.get(code)
-    return state["category"] if state else None
+def _task_estado_category(estado_by_id, task):
+    estado = estado_by_id.get(task.estado_id)
+    return estado.categoria if estado is not None else None
 
 
 def project_chart_data(user, project_id, view="all"):
     project = project_for_user(user, project_id)
     tasks = list(
         tasks_for_user(user, project)
-        .select_related("responsible")
+        .select_related("responsible", "estado")
         .prefetch_related("taskassignee_set__worker")
     )
 
-    states = configured_states(project)
-    state_map = {state["code"]: state for state in states}
+    states = estados_for_project(project)
+    estado_by_id = {state.pk: state for state in states}
     total = len(tasks)
 
-    status_counts = {state["code"]: 0 for state in states}
+    status_counts = {state.pk: 0 for state in states}
     for task in tasks:
-        if task.state_code in status_counts:
-            status_counts[task.state_code] += 1
-        else:
-            status_counts[task.state_code] = status_counts.get(task.state_code, 0) + 1
+        if task.estado_id in status_counts:
+            status_counts[task.estado_id] += 1
 
-    status_labels = [state["name"] for state in states]
-    status_data = [status_counts.get(state["code"], 0) for state in states]
+    status_labels = [state.nombre for state in states]
+    status_data = [status_counts.get(state.pk, 0) for state in states]
     status_percentages = [
         round((count / total) * 100, 2) if total else 0.0 for count in status_data
     ]
 
-    category_counts = {category: 0 for category in ("not_started", "active", "done", "closed")}
+    category_counts = {category: 0 for category in CATEGORIES}
     for task in tasks:
-        category = _state_category(state_map, task.state_code)
+        category = _task_estado_category(estado_by_id, task)
         if category in category_counts:
             category_counts[category] += 1
-    category_labels = [CATEGORY_NAMES[category] for category in category_counts]
+    category_labels = [CATEGORY_LABELS[category] for category in category_counts]
     category_data = [category_counts[category] for category in category_counts]
     category_percentages = [
         round((count / total) * 100, 2) if total else 0.0 for count in category_data
@@ -56,7 +54,7 @@ def project_chart_data(user, project_id, view="all"):
             worker = assignee.worker
             if worker is not None:
                 workers.add((worker.pk, f"{worker.first_names} {worker.last_names}"))
-        completed = _state_category(state_map, task.state_code) in ("done", "closed")
+        completed = _task_estado_category(estado_by_id, task) == "CERRADO"
         for worker_id, name in workers:
             entry = people.setdefault(worker_id, {"name": name, "total": 0, "completed": 0})
             entry["total"] += 1
@@ -85,23 +83,23 @@ def project_chart_data(user, project_id, view="all"):
     ]
 
     today = timezone.localdate()
-    completed_tasks = sum(1 for task in tasks if _state_category(state_map, task.state_code) in ("done", "closed"))
-    in_progress_tasks = sum(1 for task in tasks if _state_category(state_map, task.state_code) == "active")
-    not_started_tasks = sum(1 for task in tasks if _state_category(state_map, task.state_code) == "not_started")
-    closed_tasks = sum(1 for task in tasks if _state_category(state_map, task.state_code) == "closed")
+    completed_tasks = sum(1 for task in tasks if _task_estado_category(estado_by_id, task) == "CERRADO")
+    in_progress_tasks = sum(1 for task in tasks if _task_estado_category(estado_by_id, task) == "ACTIVO")
+    not_started_tasks = sum(1 for task in tasks if _task_estado_category(estado_by_id, task) == "NO_INICIADO")
+    closed_tasks = completed_tasks
     overdue_tasks = sum(
         1
         for task in tasks
         if task.due_date is not None
         and task.due_date < today
-        and _state_category(state_map, task.state_code) not in ("done", "closed")
+        and _task_estado_category(estado_by_id, task) != "CERRADO"
     )
     average_progress = round(sum(float(task.progress or 0) for task in tasks) / total, 2) if total else 0.0
     estimated_total = sum(task.estimated_minutes or 0 for task in tasks)
     estimated_completed = sum(
         task.estimated_minutes or 0
         for task in tasks
-        if _state_category(state_map, task.state_code) in ("done", "closed")
+        if _task_estado_category(estado_by_id, task) == "CERRADO"
     )
 
     created_by_date = defaultdict(int)
@@ -109,8 +107,11 @@ def project_chart_data(user, project_id, view="all"):
     for task in tasks:
         if task.created_at is not None:
             created_by_date[timezone.localdate(task.created_at)] += 1
-        if (task.state_code != "CANCELADA" and _state_category(state_map, task.state_code) in ("done", "closed")
-                and task.updated_at is not None):
+        if (
+            task.state_code != "CANCELADA"
+            and _task_estado_category(estado_by_id, task) == "CERRADO"
+            and task.updated_at is not None
+        ):
             completed_by_date[timezone.localdate(task.updated_at)] += 1
     timeline_dates = sorted(set(created_by_date) | set(completed_by_date))
     created_cumulative = []
@@ -144,68 +145,36 @@ def project_chart_data(user, project_id, view="all"):
         response["charts"] = {
             "status_distribution": {
                 "labels": status_labels,
-                "datasets": [
-                    {
-                        "label": "Tareas por estado",
-                        "data": status_data,
-                    }
-                ],
+                "datasets": [{"label": "Tareas por estado", "data": status_data}],
                 "percentages": status_percentages,
             },
             "category_distribution": {
                 "labels": category_labels,
-                "datasets": [
-                    {
-                        "label": "Tareas por categoria",
-                        "data": category_data,
-                    }
-                ],
+                "datasets": [{"label": "Tareas por categoría", "data": category_data}],
                 "percentages": category_percentages,
             },
             "tasks_by_person": {
                 "labels": person_labels,
-                "datasets": [
-                    {
-                        "label": "Tareas asignadas",
-                        "data": person_totals,
-                    }
-                ],
+                "datasets": [{"label": "Tareas asignadas", "data": person_totals}],
             },
             "completion_by_person": {
                 "labels": person_labels,
                 "datasets": [
-                    {
-                        "label": "Completadas",
-                        "data": person_completed,
-                    },
-                    {
-                        "label": "Pendientes",
-                        "data": person_pending,
-                    },
+                    {"label": "Completadas", "data": person_completed},
+                    {"label": "Pendientes", "data": person_pending},
                 ],
                 "completion_rates": person_rates,
             },
             "priority_distribution": {
                 "labels": priority_labels,
-                "datasets": [
-                    {
-                        "label": "Tareas por prioridad",
-                        "data": priority_data,
-                    }
-                ],
+                "datasets": [{"label": "Tareas por prioridad", "data": priority_data}],
                 "percentages": priority_percentages,
             },
             "timeline": {
                 "labels": [value.isoformat() for value in timeline_dates],
                 "datasets": [
-                    {
-                        "label": "Creadas (acumulado)",
-                        "data": created_cumulative,
-                    },
-                    {
-                        "label": "Completadas (acumulado)",
-                        "data": completed_cumulative,
-                    },
+                    {"label": "Creadas (acumulado)", "data": created_cumulative},
+                    {"label": "Completadas (acumulado)", "data": completed_cumulative},
                 ],
             },
         }
@@ -214,23 +183,23 @@ def project_chart_data(user, project_id, view="all"):
         response["tables"] = {
             "status": [
                 {
-                    "code": state["code"],
-                    "name": state["name"],
-                    "state": state["name"],
-                    "count": status_counts.get(state["code"], 0),
-                    "percentage": round((status_counts.get(state["code"], 0) / total) * 100, 2) if total else 0.0,
-                    "percent": round((status_counts.get(state["code"], 0) / total) * 100, 2) if total else 0.0,
+                    "code": str(state.pk),
+                    "name": state.nombre,
+                    "state": state.nombre,
+                    "count": status_counts.get(state.pk, 0),
+                    "percentage": round((status_counts.get(state.pk, 0) / total) * 100, 2) if total else 0.0,
+                    "percent": round((status_counts.get(state.pk, 0) / total) * 100, 2) if total else 0.0,
                 }
                 for state in states
             ],
             "category": [
                 {
                     "code": category,
-                    "name": CATEGORY_NAMES[category],
+                    "name": CATEGORY_LABELS[category],
                     "count": category_counts[category],
                     "percentage": round((category_counts[category] / total) * 100, 2) if total else 0.0,
                 }
-                for category in ("not_started", "active", "done", "closed")
+                for category in CATEGORIES
             ],
             "priority": [
                 {
