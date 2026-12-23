@@ -56,6 +56,9 @@ def activity_page(user, project_id, task_id, after=0):
                                        "old_value", "new_value", "related_task_id", "created_at"))
     by_operation = {}
     for row in rows:
+        if row["action"] in ("archive", "unschedule"):
+            row["new_value"] = None
+            row["old_value"] = None
         by_operation.setdefault(row["operation_id"], []).append(row)
     return {"items": [{"id": group["operation_id"], "events": by_operation[group["operation_id"]]} for group in selected],
             "next_cursor": selected[0]["first_id"] if len(groups) > 20 else None}

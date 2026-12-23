@@ -16,7 +16,7 @@ def record_activity(task, action, *, field="", old=None, new=None, related_task_
     if context is None:
         raise RuntimeError("Task activity requires an authenticated operation")
     user, operation_id = context
-    TaskActivity.objects.create(
+    return TaskActivity.objects.create(
         project_id=task.project_id, task_id=task.pk, operation_id=operation_id,
         actor_id=user.pk, actor_name=f"{user.first_names} {user.last_names}".strip(),
         action=action, field=field, old_value=old, new_value=new, related_task_id=related_task_id,
@@ -24,11 +24,13 @@ def record_activity(task, action, *, field="", old=None, new=None, related_task_
 
 
 @contextmanager
-def audit_actor(user):
+def audit_actor(user, *, operation_id=None):
     if user.global_role not in ("ADMINISTRADOR", "TRABAJADOR"):
         raise PermissionDenied("Cuenta no autorizada")
     previous = operation.get()
-    current = previous if previous and previous[0].pk == user.pk else (user, str(uuid4()))
+    current = (user, operation_id) if operation_id else (
+        previous if previous and previous[0].pk == user.pk else (user, str(uuid4()))
+    )
     context_token = operation.set(current)
     try:
         if connection.vendor == "mysql":

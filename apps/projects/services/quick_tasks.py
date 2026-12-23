@@ -1,5 +1,7 @@
 from datetime import timedelta
+from uuid import NAMESPACE_URL, uuid5
 
+from django.core import signing
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -7,10 +9,12 @@ from rest_framework.exceptions import NotFound, ValidationError
 
 from ..models import (
     ProjectFavorite,
-    QuickTaskOperation,
     Task,
+    TaskActivity,
     TaskAssignee,
+    TaskDependency,
     TaskFavorite,
+    TaskRelation,
 )
 from .access import (
     project_for_user,
@@ -29,7 +33,7 @@ def favorites(user):
     project_rows = ProjectFavorite.objects.filter(user=user, project__in=projects).values_list(
         "added_at", "id", "project_id", "project__name"
     )
-    tasks = TaskFavorite.objects.filter(user=user, task__project__in=projects)
+    tasks = TaskFavorite.objects.filter(user=user, task__project__in=projects, task__archived=False)
     if user.global_role != "ADMINISTRADOR":
         additional = TaskAssignee.objects.filter(worker_id=user.pk).values("task_id")
         tasks = tasks.filter(Q(task__responsible_id=user.pk) | Q(task_id__in=additional))
@@ -52,70 +56,140 @@ def task_revision(task):
     return task.quick_revision
 
 
+def _operation_task(user, project, task_id, action):
+    if action == "archive":
+        task = Task.all_objects.select_for_update().filter(project=project, pk=task_id).first()
+        if not task:
+            raise NotFound()
+    else:
+        task = task_for_user(user, project, task_id, lock=True)
+    require_task_permission(user, project, task, "worker_edit")
+    return task
+
+
+def _archive(task):
+    if Task.objects.filter(parent=task).exists():
+        raise ValidationError("Resuelve las subtareas antes de eliminar la tarea.")
+    if TaskDependency.objects.filter(Q(predecessor=task) | Q(successor=task)).exists():
+        raise ValidationError("Retira las dependencias antes de eliminar la tarea.")
+    if TaskRelation.objects.filter(Q(left_task=task) | Q(right_task=task)).exists():
+        raise ValidationError("Retira las relaciones antes de eliminar la tarea.")
+    task.archived = True
+    task.updated_at = timezone.now()
+    task.save(update_fields=["archived", "updated_at"])
+
+
+UNDO_WINDOW = timedelta(seconds=10)
+TOKEN_SALT = "projects.quick-task.undo.v1"
+
+
+def _operation_id(user, project_id, task_id, key, *, undoing=False):
+    scope = f"gm/quick/{user.pk}/{project_id}/{task_id}/{key}"
+    return str(uuid5(NAMESPACE_URL, scope + ("/undo" if undoing else "")))
+
+
+def _event(user, project_id, task_id, operation_id):
+    return TaskActivity.objects.filter(
+        task_id=task_id, project_id=project_id, actor_id=user.pk, operation_id=operation_id,
+        action__in=("archive", "unschedule"),
+    ).first()
+
+
+def _was_undone(event, undo_id):
+    return TaskActivity.objects.filter(
+        task_id=event.task_id, operation_id=undo_id, action="undo_" + event.action,
+    ).exists()
+
+
+def _receipt(event, key, undone=False):
+    expires = event.created_at + UNDO_WINDOW
+    remaining = max(0, int((expires - timezone.now()).total_seconds() * 1000))
+    token = None
+    if remaining and not undone:
+        token = signing.Signer(salt=TOKEN_SALT).sign_object([event.operation_id, event.pk, expires.timestamp()])
+    return {
+        "key": key, "action": event.action, "expires": expires,
+        "remaining_ms": remaining, "undone": undone, "token": token,
+    }
+
+
 def operate(user, project_id, task_id, key, action, revision):
-    with transaction.atomic(), audit_actor(user):
+    operation_id = _operation_id(user, project_id, task_id, key)
+    with transaction.atomic(), audit_actor(user, operation_id=operation_id):
         project = project_for_user(user, project_id, lock=True)
         editable_project(project)
-        previous = QuickTaskOperation.objects.filter(pk=key, user=user, task_id=task_id, task__project=project).first()
+        previous = _event(user, project_id, task_id, operation_id)
         if previous:
-            if previous.action != action:
+            if previous.action != action or previous.new_value["request_revision"] != revision:
                 raise ValidationError("Esta operación ya se utilizó.")
-            require_task_permission(user, project, task_for_user(user, project, task_id), "worker_edit")
-            return previous
+            _operation_task(user, project, task_id, action)
+            undo_id = _operation_id(user, project_id, task_id, key, undoing=True)
+            return _receipt(previous, key, _was_undone(previous, undo_id))
         task = task_for_user(user, project, task_id, lock=True)
         if task_revision(task) != revision:
             raise ValidationError("La tarea cambió. Vuelve a abrir el menú.")
         require_task_permission(user, project, task, "worker_edit")
-        if task.start_date is None:
-            raise ValidationError("La tarea ya está desprogramada.")
-        original = Task.objects.get(pk=task.pk)
-        before = {k: str(getattr(task, k)) if getattr(task, k) is not None else None for k in SCHEDULE_FIELDS}
-        task.start_date = task.due_date = None
-        validate_incident(task, previous=original)
-        fields = list(SCHEDULE_FIELDS)
-        task.updated_at = timezone.now()
-        task.save(update_fields=[*fields, "updated_at"])
+        if action == "archive":
+            _archive(task)
+            before = {}
+        elif action == "unschedule":
+            if task.start_date is None:
+                raise ValidationError("La tarea ya está desprogramada.")
+            original = Task.objects.get(pk=task.pk)
+            before = {k: str(getattr(task, k)) if getattr(task, k) is not None else None for k in SCHEDULE_FIELDS}
+            task.start_date = task.due_date = None
+            validate_incident(task, previous=original)
+            fields = list(SCHEDULE_FIELDS)
+            task.updated_at = timezone.now()
+            task.save(update_fields=[*fields, "updated_at"])
+        else:
+            raise ValidationError("Acción no válida.")
         task.refresh_from_db()
-        record_activity(task, action)
-        return QuickTaskOperation.objects.create(
-            id=key,
-            user=user,
-            task=task,
-            before=before,
-            action=action,
-            revision=task_revision(task),
-            expires=timezone.now() + timedelta(seconds=10),
+        event = record_activity(
+            task, action, old=before or None,
+            new={"request_revision": revision, "revision": task_revision(task)},
         )
+        event.refresh_from_db(fields=["created_at"])
+        return _receipt(event, key)
 
 
-def undo(user, project_id, task_id, key):
-    with transaction.atomic(), audit_actor(user):
+def undo(user, project_id, task_id, key, token):
+    operation_id = _operation_id(user, project_id, task_id, key)
+    undo_id = _operation_id(user, project_id, task_id, key, undoing=True)
+    try:
+        claim = signing.Signer(salt=TOKEN_SALT).unsign_object(token)
+    except signing.BadSignature as exc:
+        raise ValidationError("El comprobante para deshacer no es válido.") from exc
+    with transaction.atomic(), audit_actor(user, operation_id=undo_id):
         project = project_for_user(user, project_id, lock=True)
         editable_project(project)
-        op = (
-            QuickTaskOperation.objects.select_for_update()
-            .filter(pk=key, user=user, task_id=task_id, task__project=project)
-            .first()
-        )
-        if op is None:
+        event = _event(user, project_id, task_id, operation_id)
+        if not event or claim[:2] != [operation_id, event.pk]:
             raise NotFound()
-        if timezone.now() >= op.expires:
+        task = _operation_task(user, project, task_id, event.action)
+        now = timezone.now()
+        if now.timestamp() >= claim[2] or now >= event.created_at + UNDO_WINDOW:
             raise ValidationError("El plazo para deshacer venció.")
-        task = task_for_user(user, project, task_id, lock=True)
-        require_task_permission(user, project, task, "worker_edit")
-        if op.undone:
+        if _was_undone(event, undo_id):
             return
-        if task_revision(task) != op.revision:
+        if task_revision(task) != event.new_value["revision"]:
             raise ValidationError("La tarea cambió después de la operación.")
-        original = Task.objects.get(pk=task.pk)
-        for field, value in op.before.items():
-            setattr(task, field, Task._meta.get_field(field).to_python(value))
-        validate_dates(project, task.start_date, task.due_date, task.parent, task)
-        validate_family(project, task)
-        validate_incident(task, previous=original)
-        fields = list(SCHEDULE_FIELDS)
+        if event.action == "archive":
+            if not task.archived or (task.parent_id and not Task.objects.filter(pk=task.parent_id).exists()):
+                raise ValidationError("Primero restaura la tarea padre.")
+            validate_dates(project, task.start_date, task.due_date, task.parent, task)
+            validate_family(project, task)
+            task.archived = False
+            fields = ["archived"]
+        else:
+            original = Task.objects.get(pk=task.pk)
+            for field in SCHEDULE_FIELDS:
+                value = event.old_value[field]
+                setattr(task, field, Task._meta.get_field(field).to_python(value))
+            validate_dates(project, task.start_date, task.due_date, task.parent, task)
+            validate_family(project, task)
+            validate_incident(task, previous=original)
+            fields = list(SCHEDULE_FIELDS)
         task.updated_at = timezone.now()
         task.save(update_fields=[*fields, "updated_at"])
-        record_activity(task, "undo_" + op.action)
-        op.undone = True
-        op.save(update_fields=["undone"])
+        record_activity(task, "undo_" + event.action)

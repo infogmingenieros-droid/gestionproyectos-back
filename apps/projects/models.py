@@ -97,7 +97,15 @@ class ProjectTeam(models.Model):
         constraints = [models.UniqueConstraint(fields=["project", "team"], name="uq_proyecto_equipo")]
 
 
+class ActiveTasks(models.Manager):
+    def get_queryset(self):
+        return super().get_queryset().filter(archived=False)
+
+
 class Task(models.Model):
+    objects = ActiveTasks()
+    all_objects = models.Manager()
+    archived = models.BooleanField(default=False, db_column="archivada")
     id = models.BigAutoField(primary_key=True)
     project = models.ForeignKey(Project, on_delete=models.DO_NOTHING, db_column="proyecto_id")
     parent = models.ForeignKey("self", null=True, on_delete=models.DO_NOTHING, db_column="padre_id")
@@ -123,7 +131,8 @@ class Task(models.Model):
     @property
     def quick_revision(self):
         values = [self.updated_at.isoformat(), self.name, self.description,
-                  self.state_code, self.priority, self.responsible_id, self.estimated_minutes]
+                  self.state_code, self.priority, self.responsible_id, self.estimated_minutes,
+                  self.archived, self.parent_id, str(self.start_date), str(self.due_date), str(self.progress)]
         return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
     class Meta:
@@ -303,14 +312,3 @@ class RelationOption(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["project", "name_key"], name="uq_project_relation_option")]
-
-
-class QuickTaskOperation(models.Model):
-    id = models.UUIDField(primary_key=True)
-    task = models.ForeignKey(Task, on_delete=models.CASCADE, db_constraint=False)
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, db_constraint=False)
-    action = models.CharField(max_length=12)
-    before = models.JSONField()
-    revision = models.CharField(max_length=100)
-    expires = models.DateTimeField(db_index=True)
-    undone = models.BooleanField(default=False)
