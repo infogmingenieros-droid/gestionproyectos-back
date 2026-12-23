@@ -36,7 +36,7 @@ DEFAULT_CODES = {
 
 class ApiErrorSerializer(serializers.Serializer):
     title = serializers.CharField()
-    message = serializers.CharField()
+    message = serializers.CharField(required=False, allow_blank=True, allow_null=True)
     timestamp = serializers.DateTimeField()
     code = serializers.CharField()
 
@@ -65,18 +65,17 @@ def _extract_message(value):
     return str(value).strip() if value is not None else ""
 
 
-def format_api_error(status_code, message, *, title=None, code=None):
+def format_api_error(status_code, message=None, *, title=None, code=None):
     resolved_title = title or DEFAULT_TITLES.get(status_code, "Error en la solicitud")
     resolved_code = code or DEFAULT_CODES.get(status_code, "error")
-    resolved_message = message.strip() if isinstance(message, str) and message.strip() else resolved_title
-    return ApiErrorSerializer(
-        {
-            "title": resolved_title,
-            "message": resolved_message,
-            "timestamp": timezone.now(),
-            "code": resolved_code,
-        }
-    ).data
+    data = {
+        "title": resolved_title,
+        "timestamp": timezone.now(),
+        "code": resolved_code,
+    }
+    if isinstance(message, str) and message.strip():
+        data["message"] = message.strip()
+    return ApiErrorSerializer(data).data
 
 
 def api_exception_handler(exc, context):
