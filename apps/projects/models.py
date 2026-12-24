@@ -15,28 +15,6 @@ OPEN_PROJECT_STATES = ("PENDIENTE", "EN_CURSO")
 CLOSED_PROJECT_STATES = ("COMPLETADO", "INCONCLUSO", "ARCHIVADO")
 
 
-class TaskState(models.Model):
-    code = models.CharField(primary_key=True, max_length=20, db_column="codigo")
-    name = models.CharField(max_length=70, db_column="nombre")
-    terminal = models.BooleanField(default=False)
-
-    class Meta:
-        managed = False
-        db_table = "estado_actividad"
-
-
-class TaskTransition(models.Model):
-    pk = models.CompositePrimaryKey("source", "target")
-    source = models.CharField(max_length=20, db_column="origen")
-    target = models.CharField(max_length=20, db_column="destino")
-    supervision_required = models.BooleanField(default=False, db_column="requiere_supervision")
-    reason_required = models.BooleanField(default=False, db_column="requiere_motivo")
-
-    class Meta:
-        managed = False
-        db_table = "transicion_actividad"
-
-
 class Project(models.Model):
     id = models.BigAutoField(primary_key=True)
     name = models.CharField(max_length=180, db_column="nombre")
@@ -210,15 +188,6 @@ class ProjectRequirement(models.Model):
     class Meta:
         db_table = "proyecto_requisito"
         constraints = [models.UniqueConstraint(fields=["project", "name", "kind"], name="uq_proyecto_requisito")]
-
-
-class Tema(models.Model):
-    id = models.BigAutoField(primary_key=True)
-    color = models.CharField(max_length=20, db_column="color")
-    icono = models.CharField(max_length=50, db_column="icono")
-
-    class Meta:
-        db_table = "tema"
 
 
 class ProyectoEstado(models.Model):

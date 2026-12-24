@@ -11,7 +11,6 @@ from ..models import (
     TaskDependency,
     TaskLabel,
     TaskRelation,
-    TaskTransition,
 )
 from ..serializers import validate_labels
 from .access import (
@@ -307,7 +306,7 @@ def transition_context(user, project, definitions=None, rules=None, legacy=None,
         "outgoing": outgoing,
         "states": {item["code"] for item in (definitions if definitions is not None else configured_states(project))},
         "rules": rules if rules is not None else definition_rules(project),
-        "legacy": legacy if legacy is not None else {(item["source"], item["target"]): item for item in TaskTransition.objects.values("source", "target", "reason_required", "supervision_required")},
+        "legacy": legacy if legacy is not None else {},
         "supervision": has_supervision(user, project) if supervision is None else supervision,
         "blocked_deliverables": blocked_deliverables,
         "preview": preview,

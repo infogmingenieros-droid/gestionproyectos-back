@@ -6,7 +6,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from ..models import ProjectTaskStatus, Task, TaskActivity, TaskAssignee, TaskDependency, TaskState
+from ..models import ProyectoEstado, Task, TaskActivity, TaskAssignee, TaskDependency
 from ..services.scheduling import CALENDAR_ZONE
 from . import test_performance as fixtures
 
@@ -72,8 +72,7 @@ class DashboardTests(unittest.TestCase):
         day = today - timedelta(days=2)
         stamp = datetime.combine(day, time(23, 50), CALENDAR_ZONE)
         p = self.project()
-        TaskState.objects.create(code="S_DONE", name="S_DONE", terminal=True)
-        ProjectTaskStatus.objects.create(project=p, code="S_DONE", name="Entregado", category="done", position=1)
+        ProyectoEstado.objects.create(project=p, nombre="Entregado", categoria="CERRADO", color="#16a34a", icono="check", orden=3)
         for clock in (time(23, 50), time(23, 49), time.min):
             self.task(p, state_code="S_DONE", actual_finished_at=stamp, due_date=day,
                       calendar_precision="hour", due_time=clock, created_at=stamp)

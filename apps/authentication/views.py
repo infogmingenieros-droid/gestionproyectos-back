@@ -4,7 +4,7 @@ from django.http import JsonResponse
 from django.middleware.csrf import get_token
 from django.utils import timezone
 from django.utils.decorators import method_decorator
-from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
+from django.views.decorators.csrf import csrf_exempt, csrf_protect, ensure_csrf_cookie
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import AllowAny
@@ -89,7 +89,19 @@ def csrf_view(request):
     return JsonResponse({"ok": True, "csrf_token": get_token(request)})
 
 
-@method_decorator(csrf_protect, name="dispatch")
+def csrf_failure_view(request, reason=""):
+    return JsonResponse(
+        format_api_error(
+            403,
+            "La solicitud requiere cookies habilitadas para validar la protección CSRF. "
+            "Permite las cookies del sitio en tu navegador e inténtalo de nuevo.",
+            code="csrf_failed",
+        ),
+        status=403,
+    )
+
+
+@method_decorator(csrf_exempt, name="dispatch")
 class LoginView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []

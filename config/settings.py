@@ -19,6 +19,7 @@ FRONTEND_URL = os.environ.get("FRONTEND_URL", FRONTEND_ORIGIN).rstrip("/")
 if not DEBUG and (not FRONTEND_ORIGIN.startswith("https://") or not FRONTEND_URL.startswith("https://")):
     raise RuntimeError("Production frontend URLs must use HTTPS")
 CSRF_TRUSTED_ORIGINS = [FRONTEND_ORIGIN]
+CSRF_FAILURE_VIEW = "apps.authentication.views.csrf_failure_view"
 CSRF_COOKIE_SECURE = True
 CSRF_COOKIE_SAMESITE = 'None'
 SESSION_COOKIE_SECURE = True

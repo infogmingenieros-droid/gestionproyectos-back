@@ -16,19 +16,26 @@ from django.db.models import (
 from django.db.models.functions import TruncDate
 from django.utils import timezone
 
-from ..models import ProyectoEstado, Task, TaskAssignee, TaskDependency, TaskState
+from ..models import ProyectoEstado, Task, TaskAssignee, TaskDependency
 from .access import assigned_to, visible_projects, visible_tasks
 from .lifecycle import area_projects
 from .scheduling import CALENDAR_ZONE
 from .statuses import STANDARD_NAMES
+
+TERMINAL_STATE_CODES = ("COMPLETADA", "CANCELADA")
 
 
 def ratio(numerator, denominator):
     return round(float(numerator) / denominator, 2) if denominator else None
 
 
-def finished_state_codes():
-    return TaskState.objects.filter(terminal=True).exclude(code="CANCELADA").values("code")
+def closed_task_condition(prefix=""):
+    closed_ids = ProyectoEstado.objects.filter(categoria=ProyectoEstado.Categoria.CERRADO).values("pk")
+    estado_id = f"{prefix}estado_id"
+    state_code = f"{prefix}state_code"
+    return Q(**{f"{estado_id}__isnull": False, f"{estado_id}__in": closed_ids}) | Q(
+        **{f"{estado_id}__isnull": True, f"{state_code}__in": TERMINAL_STATE_CODES}
+    )
 
 
 def portfolio(projects, tasks):
@@ -53,18 +60,15 @@ def portfolio(projects, tasks):
 
 
 def state_distribution(tasks):
-    counts = list(tasks.order_by().values("project_id", "state_code").annotate(count=Count("id")))
-    if not counts:
+    if not tasks.exists():
         return []
-    codes = {row["state_code"] for row in counts}
-    names = dict(TaskState.objects.filter(code__in=codes).values_list("code", "name"))
     labels = dict(
         ProyectoEstado.objects.filter(project_id__in=tasks.values("project_id")).values_list("id", "nombre")
     )
     grouped = Counter()
     for row in tasks.order_by().values("estado_id", "state_code").annotate(count=Count("id")):
         code = row["state_code"]
-        name = labels.get(row["estado_id"], STANDARD_NAMES.get(code, names.get(code, code)))
+        name = labels.get(row["estado_id"], STANDARD_NAMES.get(code, code))
         grouped[str(row["estado_id"] or code), name] += row["count"]
     return [{"code": code, "name": name, "count": count}
             for (code, name), count in sorted(grouped.items())]
@@ -107,7 +111,7 @@ def operational(tasks, permitted, now):
     edges = TaskDependency.objects.filter(
         successor_id=OuterRef("pk"), project_id=OuterRef("project_id"),
         predecessor_id__in=permitted.values("pk"),
-    ).exclude(predecessor__state_code__in=finished_state_codes())
+    ).exclude(closed_task_condition("predecessor__") & ~Q(predecessor__state_code="CANCELADA"))
     summary = tasks.aggregate(pending_tasks=Count("id"), overdue_tasks=Count("id", filter=overdue),
                               blocked_tasks=Count("id", filter=Q(state_code="BLOQUEADA")))
     assigned = TaskAssignee.objects.filter(task_id=OuterRef("pk"))
@@ -168,9 +172,9 @@ def dashboard_statistics(user, params):
     if "responsible_id" in params:
         tasks = assigned_to(tasks, params["responsible_id"])
         projects = projects.filter(pk__in=tasks.values("project_id"))
-    terminal = TaskState.objects.filter(terminal=True).values("code")
-    open_tasks = tasks.exclude(state_code__in=terminal).exclude(project__state_code="COMPLETADO")
-    completed = tasks.filter(state_code__in=terminal).exclude(state_code="CANCELADA")
+    terminal = closed_task_condition()
+    open_tasks = tasks.exclude(terminal).exclude(project__state_code="COMPLETADO")
+    completed = tasks.filter(terminal).exclude(state_code="CANCELADA")
     project_rows, progress, progress_count = portfolio(projects, tasks)
     kpis, attention = operational(open_tasks, permitted, now)
     timeline, deadlines = history(tasks, completed, params["start"], params["end"])

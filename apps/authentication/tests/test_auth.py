@@ -131,14 +131,21 @@ class CookieTests(SimpleTestCase):
 
     def test_refresh_and_logout_require_csrf(self):
         client = Client(enforce_csrf_checks=True)
-        self.assertEqual(
-            client.post(
-                "/api/auth/login/", data='{"email":"a@b.com","password":"x"}', content_type="application/json"
-            ).status_code,
-            403,
-        )
         self.assertEqual(client.post("/api/auth/refresh/").status_code, 403)
         self.assertEqual(client.post("/api/auth/logout/").status_code, 403)
+        response = client.post("/api/auth/logout/")
+        self.assertEqual(response.json()["code"], "csrf_failed")
+        self.assertIn("message", response.json())
+        self.assertIn("title", response.json())
+        self.assertIn("timestamp", response.json())
+
+    def test_login_does_not_require_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        response = client.post(
+            "/api/auth/login/", data='{"email":"a@b.com","password":"x"}', content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response.json()["code"], "invalid_credentials")
 
     @override_settings(FRONTEND_ORIGIN="http://localhost:5173")
     def test_csrf_bootstrap_and_cors_only_allow_explicit_frontend_origin(self):

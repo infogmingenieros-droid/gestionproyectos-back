@@ -27,10 +27,6 @@ from apps.projects.models import (
     TaskLabel,
     TaskOrder,
     TaskRelation,
-    TaskState,
-    TaskStatusTemplate,
-    TaskTransition,
-    Tema,
 )
 from apps.teams.models import Team, TeamMember
 from apps.workers.models import Worker, WorkerArea
@@ -49,9 +45,6 @@ class ProjectStatusServiceTests(unittest.TestCase):
             Team,
             TeamMember,
             AuthToken,
-            Tema,
-            TaskState,
-            TaskTransition,
             Project,
             PublicationAssignment,
             ProjectPublication,
@@ -59,7 +52,6 @@ class ProjectStatusServiceTests(unittest.TestCase):
             ProjectMember,
             ProjectRequirement,
             ProyectoEstado,
-            TaskStatusTemplate,
             Task,
             TaskAssignee,
             TaskDependency,
@@ -83,9 +75,8 @@ class ProjectStatusServiceTests(unittest.TestCase):
 
     def setUp(self):
         self.client = Client(enforce_csrf_checks=True)
-        self.area = Area.objects.create(code="TEST_A", name="Área A", active=True)
-        for code in ("PENDIENTE", "EN_CURSO", "EN_REVISION", "OBSERVADA", "COMPLETADA", "BLOQUEADA", "CANCELADA"):
-            TaskState.objects.create(code=code, name=code, terminal=code in ("COMPLETADA", "CANCELADA"))
+        self.area = Area.objects.create(code="TEST_A", name="Ãrea A", active=True)
+
         self.admin = self._account("admin", "ADMINISTRADOR")
         self.worker = self._account("worker", "TRABAJADOR")
         self.tokens = {}
@@ -186,7 +177,7 @@ class ProjectStatusServiceTests(unittest.TestCase):
         response = self._request(
             "post",
             f"{p1['id']}/tasks/",
-            {"name": "Inválida", "estado_id": p2_estado_id, "priority": 3},
+            {"name": "InvÃ¡lida", "estado_id": p2_estado_id, "priority": 3},
             self.admin,
         )
         self.assertEqual(response.status_code, 400)
@@ -249,7 +240,7 @@ class ProjectStatusServiceTests(unittest.TestCase):
         extra = self._request(
             "post",
             f"{pid}/estados/",
-            {"nombre": "En revisión", "categoria": "ACTIVO", "color": "#6f6486", "icono": "search"},
+            {"nombre": "En revisiÃ³n", "categoria": "ACTIVO", "color": "#6f6486", "icono": "search"},
             self.admin,
         )
         self.assertEqual(extra.status_code, 201, extra.content)

@@ -6,7 +6,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.authentication.tokens import issue_access
-from apps.projects.models import Task, TaskAssignee, Tema
+from apps.projects.models import Task, TaskAssignee
 
 from . import test_projects as fixtures
 
@@ -25,7 +25,6 @@ class MyWorkTests(unittest.TestCase):
         self.fixture.setUp()
         self.worker = self.fixture.worker
         self.admin = self.fixture.admin
-        Tema.objects.create(id=6, color="#737373", icono="star")
         self.project = self.fixture.assigned_project()
         self.hidden_project = self.fixture.project()
         self.today = self.fixture.today
