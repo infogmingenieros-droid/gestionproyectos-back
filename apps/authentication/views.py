@@ -101,6 +101,18 @@ def csrf_failure_view(request, reason=""):
     )
 
 
+def csrf_failure_view(request, reason=""):
+    return JsonResponse(
+        format_api_error(
+            403,
+            "La solicitud requiere cookies habilitadas para validar la protección CSRF. "
+            "Permite las cookies del sitio en tu navegador e inténtalo de nuevo.",
+            code="csrf_failed",
+        ),
+        status=403,
+    )
+
+
 @method_decorator(csrf_exempt, name="dispatch")
 class LoginView(APIView):
     permission_classes = [AllowAny]
