@@ -273,15 +273,67 @@ def delete_task(user, project_id, task_id):
         task = Task.objects.filter(project=project, pk=task_id, archived=False).first()
         if task is None:
             raise NotFound("Tarea no disponible")
-        levels = _task_tree_levels(project, task.pk)
-        ids = [pk for level in levels for pk in level]
-        TaskRelation.objects.filter(
-            models.Q(left_task_id__in=ids) | models.Q(right_task_id__in=ids)
-        ).delete()
-        TaskDependency.objects.filter(
-            models.Q(predecessor_id__in=ids) | models.Q(successor_id__in=ids)
-        ).delete()
-        Task.objects.filter(pk__in=ids).update(archived=True, updated_at=timezone.now())
+        archive_tree(project, task)
+
+
+def archive_tree(project, task, *, reversible=False):
+    ids = [pk for level in _task_tree_levels(project, task.pk) for pk in level]
+    relations = TaskRelation.objects.filter(project=project).filter(
+        models.Q(left_task_id__in=ids) | models.Q(right_task_id__in=ids)
+    )
+    dependencies = TaskDependency.objects.filter(project=project).filter(
+        models.Q(predecessor_id__in=ids) | models.Q(successor_id__in=ids)
+    )
+    if reversible:
+        links = list(relations.select_for_update().values("id", "left_task_id", "right_task_id", "name", "name_key"))
+        edges = list(dependencies.select_for_update().values("predecessor_id", "successor_id", "dependency_type"))
+    relations.delete()
+    dependencies.delete()
+    Task.objects.filter(project=project, pk__in=ids).update(archived=True, updated_at=timezone.now())
+    if reversible:
+        involved = set(ids)
+        if task.parent_id:
+            involved.add(task.parent_id)
+        for link in links:
+            involved.update((link["left_task_id"], link["right_task_id"]))
+        for edge in edges:
+            involved.update((edge["predecessor_id"], edge["successor_id"]))
+        return {
+            "ids": ids, "relations": links, "dependencies": edges,
+            "versions": _tree_versions(project, involved),
+        }
+
+
+def _tree_versions(project, ids):
+    rows = Task.all_objects.select_for_update().filter(project=project, pk__in=ids)
+    return {str(row.pk): row.quick_revision for row in rows}
+
+
+def restore_tree(project, snapshot):
+    versions = snapshot["versions"]
+    if _tree_versions(project, versions.keys()) != versions:
+        raise ValidationError("El árbol o una tarea vinculada cambió después de la eliminación.")
+    dependencies = snapshot["dependencies"]
+    if dependencies:
+        edges = list(TaskDependency.objects.filter(project=project).values_list("predecessor_id", "successor_id"))
+        for edge in dependencies:
+            pair = (edge["predecessor_id"], edge["successor_id"])
+            if dependency_would_cycle(edges, *pair):
+                raise ValidationError("Restaurar las dependencias generaría un ciclo.")
+            edges.append(pair)
+    ids = snapshot["ids"]
+    restored = Task.all_objects.filter(project=project, pk__in=ids, archived=True).update(
+        archived=False, updated_at=timezone.now(),
+    )
+    if restored != len(ids):
+        raise ValidationError("No se puede restaurar el árbol completo.")
+    TaskRelation.objects.bulk_create([TaskRelation(project=project, **link) for link in snapshot["relations"]])
+    for legacy in (False, True):
+        batch = [TaskDependency(project=project, **edge) for edge in dependencies
+                 if (edge["dependency_type"] is None) == legacy]
+        if batch:
+            with restoring_legacy(legacy):
+                TaskDependency.objects.bulk_create(batch)
 
 
 def transition_context(user, project, definitions=None, rules=None, legacy=None, supervision=None, *, preview=False):

@@ -127,11 +127,11 @@ class RecoveryAutomationTests(unittest.TestCase):
 
         missing = self.post_recovery("missing@gmail.com")
         self.assertEqual(missing.status_code, 400)
-        self.assertEqual(missing.json()["detail"], "No existe una cuenta registrada con ese correo.")
+        self.assertEqual(missing.json()["message"], "No existe una cuenta registrada con ese correo.")
 
         pending = self.post_recovery("pending@gmail.com")
         self.assertEqual(pending.status_code, 400)
-        self.assertIn("no está activa", pending.json()["detail"])
+        self.assertIn("no está activa", pending.json()["message"])
 
         send_link.assert_not_called()
         self.assertFalse(RecoveryRequest.objects.exists())

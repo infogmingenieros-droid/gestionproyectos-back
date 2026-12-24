@@ -8,7 +8,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from apps.organization.models import Area
 from apps.workers.models import Worker
 
-from ..models import Project, ProjectFavorite, ProjectMember, ProjectTaskStatus, Task, TaskState, TaskStateDefinition, Tema
+from ..models import Project, ProjectFavorite, ProjectMember, ProyectoEstado, Task
 from ..services.lifecycle import set_project_lifecycle
 
 
@@ -22,7 +22,7 @@ def require_isolated_sqlite():
 
 
 def _tables():
-    return [Area, Worker, Tema, Project, ProjectFavorite, ProjectMember, TaskState, TaskStateDefinition, ProjectTaskStatus, Task]
+    return [Area, Worker, Project, ProjectFavorite, ProjectMember, ProyectoEstado, Task]
 
 
 class ProjectLifecycleTests(unittest.TestCase):
@@ -57,11 +57,12 @@ class ProjectLifecycleTests(unittest.TestCase):
         self.admin = Worker.objects.create(code=f"ADM{n}", area=self.area, first_names="Admin", last_names="User", email=f"admin{n}@example.test", password="!", rol="ADMINISTRADOR", active=True)
         self.worker = Worker.objects.create(code=f"WRK{n}", area=self.area, first_names="Worker", last_names="User", email=f"worker{n}@example.test", password="!", rol="TRABAJADOR", active=True)
         self.project = Project.objects.create(name=f"Proyecto {n}", area=self.area, state_code="EN_CURSO", created_by=self.admin)
-        for code, terminal in (("PENDIENTE", False), ("EN_CURSO", False), ("COMPLETADA", True), ("CANCELADA", True)):
-            TaskState.objects.get_or_create(code=code, defaults={"name": code, "terminal": terminal})
 
-    def _leaf(self, state_code):
-        return Task.objects.create(project=self.project, name="Tarea", state_code=state_code, responsible=self.worker, due_date=timezone.localdate())
+    def _leaf(self, state_code, category=None):
+        category = category or ("CERRADO" if state_code in ("COMPLETADA", "CANCELADA") else "NO_INICIADO")
+        estado = ProyectoEstado.objects.create(project=self.project, nombre=state_code, categoria=category)
+        return Task.objects.create(project=self.project, name="Tarea", state_code=state_code, estado=estado,
+                                   responsible=self.worker, due_date=timezone.localdate())
 
     def test_conclusion_rejects_pending_state(self):
         self.project.state_code = "PENDIENTE"
@@ -76,8 +77,7 @@ class ProjectLifecycleTests(unittest.TestCase):
             set_project_lifecycle(self.admin, self.project.pk, "concluded")
 
     def test_conclusion_respects_closed_definition(self):
-        TaskStateDefinition.objects.create(code=f"ABIERTA{self.counter}", project=self.project, category="closed")
-        self._leaf(f"ABIERTA{self.counter}")
+        self._leaf("ABIERTA", "CERRADO")
         with connection.cursor() as cursor:
             cursor.execute("INSERT INTO prueba_entregable VALUES (%s, %s, %s)", [self.project.pk, 1, "APROBADO"])
         self.assertEqual(set_project_lifecycle(self.admin, self.project.pk, "concluded"), "concluded")
@@ -85,8 +85,7 @@ class ProjectLifecycleTests(unittest.TestCase):
         self.assertEqual(self.project.state_code, "COMPLETADO")
 
     def test_conclusion_rejects_done_definition(self):
-        TaskStateDefinition.objects.create(code=f"HECHA{self.counter}", project=self.project, category="done")
-        self._leaf(f"HECHA{self.counter}")
+        self._leaf("HECHA", "ACTIVO")
         with self.assertRaises(ValidationError):
             set_project_lifecycle(self.admin, self.project.pk, "concluded")
 

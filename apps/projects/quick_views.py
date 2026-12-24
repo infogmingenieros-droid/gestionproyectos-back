@@ -1,4 +1,3 @@
-from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.response import Response
 
@@ -9,7 +8,7 @@ from .views import ProjectApiView
 
 
 class OperationInput(serializers.Serializer):
-    action = serializers.ChoiceField(choices=("unschedule",))
+    action = serializers.ChoiceField(choices=("unschedule", "archive"))
     key = serializers.UUIDField()
     revision = serializers.CharField(max_length=100)
 
@@ -43,18 +42,16 @@ class TaskOperationView(ProjectApiView):
     def post(self, request, project_id, task_id):
         payload = OperationInput(data=request.data)
         payload.is_valid(raise_exception=True)
-        op = quick_tasks.operate(request.user, project_id, task_id, **payload.validated_data)
-        return Response(
-            {
-                "key": op.pk,
-                "expires": op.expires,
-                "undone": op.undone,
-                "remaining_ms": max(0, int((op.expires - timezone.now()).total_seconds() * 1000)),
-            }
-        )
+        return Response(quick_tasks.operate(request.user, project_id, task_id, **payload.validated_data))
+
+
+class UndoInput(serializers.Serializer):
+    token = serializers.CharField(max_length=512)
 
 
 class TaskUndoView(ProjectApiView):
     def post(self, request, project_id, task_id, key):
-        quick_tasks.undo(request.user, project_id, task_id, key)
+        payload = UndoInput(data=request.data)
+        payload.is_valid(raise_exception=True)
+        quick_tasks.undo(request.user, project_id, task_id, key, payload.validated_data["token"])
         return Response(status=204)

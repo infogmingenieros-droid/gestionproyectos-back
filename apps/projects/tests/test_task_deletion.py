@@ -13,7 +13,6 @@ from apps.projects.models import (
     Project,
     ProjectMember,
     ProyectoEstado,
-    QuickTaskOperation,
     Task,
     TaskActivity,
     TaskAssignee,
@@ -59,7 +58,6 @@ class TaskDeletionTests(SimpleTestCase):
             TaskOrder,
             TaskCalendarIntent,
             TaskFavorite,
-            QuickTaskOperation,
             TaskActivity,
             TaskLabel,
             TaskAssignee,
@@ -110,7 +108,7 @@ class TaskDeletionTests(SimpleTestCase):
             priority=3,
         )
 
-    def test_active_member_can_delete_tree_and_all_related_rows(self):
+    def test_active_member_archives_tree_preserving_history_and_removing_links(self):
         project = self.project()
         ProjectMember.objects.create(project=project, worker=self.member, active=True)
         outside = self.task(project, "Externa", responsible=self.admin)
@@ -137,15 +135,6 @@ class TaskDeletionTests(SimpleTestCase):
             expected_revision=0,
             expires_at=timezone.now() + timedelta(hours=1),
         )
-        QuickTaskOperation.objects.create(
-            id=uuid.uuid4(),
-            task=grandchild,
-            user=self.member,
-            action="unschedule",
-            before={},
-            revision="rev",
-            expires=timezone.now() + timedelta(hours=1),
-        )
         TaskOrder.objects.create(task=root, position=Decimal("1024"))
         TaskActivity.objects.create(
             project=project,
@@ -164,16 +153,16 @@ class TaskDeletionTests(SimpleTestCase):
             delete_task(self.member, project.pk, root.pk)
 
         self.assertFalse(Task.objects.filter(pk__in=[root.pk, child.pk, grandchild.pk]).exists())
+        self.assertEqual(Task.all_objects.filter(pk__in=[root.pk, child.pk, grandchild.pk], archived=True).count(), 3)
         self.assertTrue(Task.objects.filter(pk=outside.pk).exists())
         self.assertTrue(TaskLabel.objects.filter(pk=outside_label.pk).exists())
         self.assertTrue(TaskActivity.objects.filter(pk=outside_activity.pk).exists())
-        self.assertFalse(TaskLabel.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
-        self.assertFalse(TaskAssignee.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
-        self.assertFalse(TaskFavorite.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
-        self.assertFalse(TaskCalendarIntent.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
-        self.assertFalse(QuickTaskOperation.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
-        self.assertFalse(TaskOrder.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
-        self.assertFalse(TaskActivity.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
+        self.assertTrue(TaskLabel.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
+        self.assertTrue(TaskAssignee.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
+        self.assertTrue(TaskFavorite.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
+        self.assertTrue(TaskCalendarIntent.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
+        self.assertTrue(TaskOrder.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
+        self.assertTrue(TaskActivity.objects.filter(task_id__in=[root.pk, child.pk, grandchild.pk]).exists())
         self.assertFalse(TaskRelation.objects.filter(project=project).exists())
         self.assertFalse(TaskDependency.objects.filter(project=project).exists())
 
