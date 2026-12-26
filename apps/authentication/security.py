@@ -30,8 +30,7 @@ class AccessTokenAuthentication(BaseAuthentication):
             claims = decode_token(header[7:], "access")
             token = header[7:]
             user = (
-                Worker.objects.select_related("area")
-                .annotate(
+                Worker.objects.annotate(
                     token_valid=Exists(
                         AuthToken.objects.filter(
                             user_id=OuterRef("pk"),

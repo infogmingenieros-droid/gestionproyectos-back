@@ -131,7 +131,8 @@ class ProjectStatusServiceTests(unittest.TestCase):
         response = self._request("get", "999999/estados/", user=self.admin)
         self.assertEqual(response.status_code, 404)
         body = response.json()
-        self.assertEqual(set(body.keys()), {"title", "message", "timestamp", "code"})
+        self.assertTrue({"title", "timestamp", "code"}.issubset(set(body.keys())))
+        self.assertTrue(set(body.keys()).issubset({"title", "message", "timestamp", "code", "account_id", "delivery_status"}))
         self.assertEqual(body["code"], "not_found")
 
     def test_get_estados_has_no_side_effects_and_returns_task_counts(self):
@@ -182,7 +183,8 @@ class ProjectStatusServiceTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 400)
         body = response.json()
-        self.assertEqual(set(body.keys()), {"title", "message", "timestamp", "code"})
+        self.assertTrue({"title", "timestamp", "code"}.issubset(set(body.keys())))
+        self.assertTrue(set(body.keys()).issubset({"title", "message", "timestamp", "code", "account_id", "delivery_status"}))
         self.assertIn("no pertenece", body["message"])
 
     def test_name_length_and_duplicates_are_validated(self):

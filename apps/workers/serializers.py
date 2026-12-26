@@ -1,10 +1,8 @@
-from uuid import uuid4
-
 from django.contrib.auth.hashers import make_password
 from django.db import transaction
 from rest_framework import serializers
 
-from apps.organization.models import Specialty
+from apps.organization.models import Area, Specialty
 from .models import Worker, WorkerArea, WorkerSpecialty
 from .services.specialties import replace_worker_specialties
 from .validators import gmail_address
@@ -49,56 +47,79 @@ class WorkerSpecialtyWriteSerializer(WorkerSpecialtyTargetSerializer):
 
 class WorkerSerializer(serializers.ModelSerializer):
     specialties = WorkerSpecialtySerializer(many=True, required=False, source="worker_specialties")
+    area_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        write_only=True,
+    )
+    areas = serializers.SerializerMethodField()
 
     class Meta:
         model = Worker
         fields = [
             "id",
-            "area",
-            "code",
             "first_names",
             "last_names",
             "email",
             "weekly_hours",
             "active",
-            "all_areas",
             "specialties",
+            "area_ids",
+            "areas",
         ]
-        read_only_fields = ["id"]
-        extra_kwargs = {"code": {"required": False}}
+        read_only_fields = ["id", "areas"]
+
+    def get_areas(self, obj):
+        prefetched = getattr(obj, "_prefetched_objects_cache", {})
+        memberships = prefetched.get("area_memberships")
+        if memberships is not None:
+            return [
+                {"id": membership.area_id, "name": membership.area.name}
+                for membership in sorted(memberships, key=lambda item: (item.area.name.casefold(), item.area_id))
+            ]
+        return list(
+            Area.objects.filter(worker_memberships__worker=obj).order_by("name").values("id", "name")
+        )
+
+    def validate_area_ids(self, value):
+        if len(value) != len(set(value)):
+            raise serializers.ValidationError("Selecciona áreas sin duplicados.")
+        active_ids = set(Area.objects.filter(active=True, pk__in=value).values_list("pk", flat=True))
+        missing = [area_id for area_id in value if area_id not in active_ids]
+        if missing:
+            raise serializers.ValidationError("Hay áreas inexistentes o inactivas.")
+        return value
+
+    def _sync_areas(self, worker, area_ids):
+        WorkerArea.objects.filter(worker=worker).delete()
+        if area_ids:
+            WorkerArea.objects.bulk_create(
+                [WorkerArea(worker=worker, area_id=area_id) for area_id in area_ids],
+                ignore_conflicts=True,
+            )
 
     def create(self, validated_data):
-        validated_data.setdefault("code", f"W-{uuid4().hex[:8].upper()}")
         validated_data.setdefault("password", make_password(None))
         specialties_data = validated_data.pop("worker_specialties", [])
+        area_ids = validated_data.pop("area_ids", None)
         with transaction.atomic():
             worker = Worker.objects.create(**validated_data)
+            if area_ids is not None:
+                self._sync_areas(worker, area_ids)
             replace_worker_specialties(worker, specialties_data)
         return worker
 
     def update(self, instance, validated_data):
         specialties_data = validated_data.pop("worker_specialties", None)
-        sync_areas = "all_areas" in validated_data or "area" in validated_data
+        area_ids = validated_data.pop("area_ids", None)
         with transaction.atomic():
             instance = Worker.objects.select_for_update().get(pk=instance.pk)
             if validated_data:
                 for attr, value in validated_data.items():
                     setattr(instance, attr, value)
                 instance.save(update_fields=list(validated_data.keys()))
-            if sync_areas:
-                WorkerArea.objects.filter(worker=instance).delete()
-                if instance.all_areas:
-                    from apps.organization.models import Area
-
-                    WorkerArea.objects.bulk_create(
-                        [WorkerArea(worker=instance, area=area) for area in Area.objects.filter(active=True)],
-                        ignore_conflicts=True,
-                    )
-                elif instance.area_id is not None:
-                    WorkerArea.objects.bulk_create(
-                        [WorkerArea(worker=instance, area_id=instance.area_id)],
-                        ignore_conflicts=True,
-                    )
+            if area_ids is not None:
+                self._sync_areas(instance, area_ids)
             if specialties_data is not None:
                 replace_worker_specialties(instance, specialties_data)
         return instance

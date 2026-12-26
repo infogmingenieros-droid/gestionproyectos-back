@@ -17,7 +17,7 @@ from .services.specialties import delete_worker_specialty, upsert_worker_special
 
 
 class WorkerViewSet(viewsets.ModelViewSet):
-    queryset = Worker.objects.select_related("area").prefetch_related("worker_specialties__specialty").order_by("id")
+    queryset = Worker.objects.prefetch_related("area_memberships__area", "worker_specialties__specialty").order_by("id")
     serializer_class = WorkerSerializer
 
     def get_permissions(self):
@@ -29,7 +29,7 @@ class WorkerViewSet(viewsets.ModelViewSet):
         queryset = super().get_queryset()
         area_id = self.request.query_params.get("area_id")
         if area_id:
-            queryset = queryset.filter(area_id=area_id)
+            queryset = queryset.filter(area_memberships__area_id=area_id)
         active = self.request.query_params.get("active")
         if active is not None:
             normalized = active.strip().lower()
@@ -40,7 +40,7 @@ class WorkerViewSet(viewsets.ModelViewSet):
         search = self.request.query_params.get("search", "").strip()
         for word in search.split():
             queryset = queryset.filter(
-                Q(first_names__icontains=word) | Q(last_names__icontains=word) | Q(code__icontains=word)
+                Q(first_names__icontains=word) | Q(last_names__icontains=word) | Q(email__icontains=word)
             )
         disponible = self.request.query_params.get("disponible")
         if disponible is not None:

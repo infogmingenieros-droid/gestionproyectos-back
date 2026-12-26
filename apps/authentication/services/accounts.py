@@ -26,19 +26,27 @@ from .eligibility import account_eligible
 class InvitationConflict(APIException):
     status_code = 409
     default_detail = "Hay un envío en curso. Espera unos segundos y vuelve a intentarlo."
+    default_code = "conflict"
 
 
 class InvitationDeliveryError(APIException):
     status_code = 503
-    default_detail = (
-        "La cuenta fue creada exitosamente, pero el proveedor de correo tardó en confirmar la entrega. "
-        "Puedes reenviar la invitación desde la lista de Cuentas y accesos."
-    )
+    default_detail = "No se pudo confirmar la entrega del correo de invitación."
+    default_code = "service_unavailable"
+
+    def __init__(self, detail=None, code=None):
+        super().__init__(detail=detail, code=code)
+        self.title = "Cuenta creada, correo pendiente"
 
 
 class RecoveryDeliveryError(APIException):
     status_code = 503
     default_detail = "No se pudo enviar el correo de recuperación. Intenta nuevamente más tarde."
+    default_code = "service_unavailable"
+
+    def __init__(self, detail=None, code=None):
+        super().__init__(detail=detail, code=code)
+        self.title = "No se pudo enviar el correo"
 
 
 INVITATION_FAILED_DETAIL = (
@@ -71,21 +79,21 @@ def register_account(data, actor):
         with transaction.atomic():
             if data["role"] not in ROLES:
                 raise ValidationError({"role": "El rol no está disponible"})
-            selected = list(Area.objects.select_for_update().filter(active=True, pk__in=data["area_ids"]))
-            if not data["all_areas"] and len(selected) != len(data["area_ids"]):
-                raise ValidationError({"area_ids": "Hay áreas inexistentes o inactivas"})
+            area_ids = [] if data["role"] == "ADMINISTRADOR" else list(data["area_ids"])
+            selected = list(Area.objects.select_for_update().filter(active=True, pk__in=area_ids))
+            if len(selected) != len(area_ids):
+                raise ValidationError({"area_ids": "Hay áreas inexistentes o inactivas."})
+
             user = Worker.objects.create(
-                code=f"GM-{uuid4().hex[:26]}",
                 first_names=data["first_names"],
                 last_names=data["last_names"],
                 email=data["email"],
                 password=make_password(None),
                 rol=data["role"],
                 active=False,
-                area_id=None if data["all_areas"] else data["area_ids"][0],
-                all_areas=data["all_areas"],
             )
-            WorkerArea.objects.bulk_create([WorkerArea(worker=user, area_id=area_id) for area_id in data["area_ids"]])
+            if area_ids:
+                WorkerArea.objects.bulk_create([WorkerArea(worker=user, area_id=area_id) for area_id in area_ids])
             Invitation.objects.create(user=user, created_by=actor, email_digest=email_digest(user.email))
     except IntegrityError:
         if Worker.objects.filter(email__iexact=data["email"]).exists():
@@ -99,7 +107,7 @@ def deliver_invitation(user_id, actor):
         user = Worker.objects.select_for_update().filter(pk=user_id).first()
         if user is None or user.active or user.has_usable_password() or not user.email or not user.global_role:
             raise ValidationError({"detail": "La cuenta pendiente no está disponible."})
-        if not authorized_areas(user).exists():
+        if user.global_role != "ADMINISTRADOR" and not WorkerArea.objects.filter(worker=user, area__active=True).exists():
             raise ValidationError({"detail": "La cuenta no tiene áreas activas disponibles."})
         invitation, _ = Invitation.objects.get_or_create(
             user=user, defaults={"created_by": actor, "email_digest": email_digest(user.email)}
@@ -163,8 +171,7 @@ def request_password_reset(email):
     consume_send_quota("recovery", email)
     with transaction.atomic():
         user = (
-            Worker.objects.select_related("area")
-            .select_for_update()
+            Worker.objects.select_for_update()
             .filter(email__iexact=email)
             .first()
         )
@@ -205,7 +212,7 @@ def link_account(token, purpose):
             or not hmac.compare_digest(invitation.email_digest, email_digest(user.email))
         ):
             raise InvalidToken
-        if not authorized_areas(user).exists():
+        if user.global_role != "ADMINISTRADOR" and not WorkerArea.objects.filter(worker=user, area__active=True).exists():
             raise InvalidToken
     elif not account_eligible(user):
         raise InvalidToken

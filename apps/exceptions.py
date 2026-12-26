@@ -68,29 +68,38 @@ def _extract_message(value):
 def format_api_error(status_code, message=None, *, title=None, code=None):
     resolved_title = title or DEFAULT_TITLES.get(status_code, "Error en la solicitud")
     resolved_code = code or DEFAULT_CODES.get(status_code, "error")
+    resolved_message = message.strip() if isinstance(message, str) and message.strip() else ""
     data = {
         "title": resolved_title,
         "timestamp": timezone.now(),
         "code": resolved_code,
     }
-    if isinstance(message, str) and message.strip():
-        data["message"] = message.strip()
-    return ApiErrorSerializer(data).data
+    if resolved_message:
+        if not title and len(resolved_message) <= 90:
+            data["title"] = resolved_message
+        else:
+            data["message"] = resolved_message
+    result = ApiErrorSerializer(data).data
+    if result.get("message") in (None, ""):
+        result.pop("message", None)
+    return result
 
 
 def api_exception_handler(exc, context):
     if isinstance(exc, DatabaseError):
         is_conflict = isinstance(exc, IntegrityError) or bool(exc.args and exc.args[0] == 1644)
         http_status = status.HTTP_409_CONFLICT if is_conflict else status.HTTP_503_SERVICE_UNAVAILABLE
+        title = "Conflicto de datos" if is_conflict else "Servicio no disponible"
         message = (
             "La operación incumple una restricción de integridad de datos."
             if is_conflict
-            else "El servicio no está disponible temporalmente."
+            else "No se pudo completar la operación por un problema temporal de base de datos. Intenta nuevamente."
         )
         return Response(
             format_api_error(
                 http_status,
                 message,
+                title=title,
                 code="database_conflict" if is_conflict else "database_unavailable",
             ),
             status=http_status,
@@ -107,6 +116,7 @@ def api_exception_handler(exc, context):
             format_api_error(
                 status.HTTP_500_INTERNAL_SERVER_ERROR,
                 "Ocurrió un error interno inesperado.",
+                title="Error del servidor",
             ),
             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
         )
@@ -121,10 +131,15 @@ def api_exception_handler(exc, context):
         if isinstance(data.get("title"), str) and data["title"]:
             title = data["title"]
 
-    response.data = format_api_error(
+    formatted = format_api_error(
         response.status_code,
         _extract_message(data),
         title=title,
         code=code,
     )
+    if isinstance(data, dict):
+        for key, value in data.items():
+            if key in {"account_id", "delivery_status"} and key not in formatted:
+                formatted[key] = value
+    response.data = formatted
     return response

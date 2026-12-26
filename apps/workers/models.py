@@ -28,8 +28,6 @@ class TrabajadorManager(BaseUserManager):
 
 class Worker(AbstractBaseUser):
     id = models.BigAutoField(primary_key=True)
-    area = models.ForeignKey(Area, on_delete=models.DO_NOTHING, db_column="area_id", null=True, blank=True)
-    code = models.CharField(max_length=30, db_column="codigo", unique=True)
     first_names = models.CharField(max_length=100, db_column="nombres")
     last_names = models.CharField(max_length=120, db_column="apellidos")
     email = models.EmailField(max_length=254, db_column="correo", null=True, blank=True, unique=True)
@@ -44,7 +42,6 @@ class Worker(AbstractBaseUser):
         max_digits=5, decimal_places=2, db_column="horas_semanales", default=40
     )
     active = models.BooleanField(db_column="activo", default=True)
-    all_areas = models.BooleanField(default=False, db_column="todas_las_areas")
     created_at = SegundoDateTimeField(db_column="creado_en", auto_now_add=True)
     updated_at = SegundoDateTimeField(db_column="actualizado_en", auto_now=True)
     specialties = models.ManyToManyField(Specialty, through="WorkerSpecialty", related_name="workers")
@@ -81,13 +78,25 @@ class Worker(AbstractBaseUser):
         managed = False
 
     def __str__(self):
-        return f"{self.code} - {self.first_names} {self.last_names}"
+        return f"{self.first_names} {self.last_names}".strip()
 
 
 class WorkerArea(models.Model):
     pk = models.CompositePrimaryKey("worker_id", "area_id")
-    worker = models.ForeignKey(Worker, on_delete=models.CASCADE, db_column="trabajador_id", db_constraint=False)
-    area = models.ForeignKey(Area, on_delete=models.DO_NOTHING, db_column="area_id", db_constraint=False)
+    worker = models.ForeignKey(
+        Worker,
+        on_delete=models.CASCADE,
+        db_column="trabajador_id",
+        db_constraint=False,
+        related_name="area_memberships",
+    )
+    area = models.ForeignKey(
+        Area,
+        on_delete=models.DO_NOTHING,
+        db_column="area_id",
+        db_constraint=False,
+        related_name="worker_memberships",
+    )
 
     class Meta:
         db_table = "trabajador_area"

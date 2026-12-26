@@ -13,7 +13,7 @@ from rest_framework.views import APIView
 
 from apps.exceptions import format_api_error
 from apps.pagination import ListQuerySerializer
-from apps.workers.models import Worker
+from apps.workers.models import Worker, WorkerArea
 from apps.workers.services.areas import area_summary
 
 from .audit import record_auth_event
@@ -50,7 +50,6 @@ def profile(user):
         "email": user.email,
         "role": user.global_role,
         "weekly_hours": str(user.weekly_hours),
-        "area_id": user.area_id,
         "permissions": {
             "manage_accounts": user.global_role == "ADMINISTRADOR",
             "manage_projects": user.global_role == "ADMINISTRADOR",
@@ -291,6 +290,15 @@ class AdminInviteView(APIView):
         serializer = InvitationSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = register_account(serializer.validated_data, request.user)
+        if user.global_role != "ADMINISTRADOR" and not WorkerArea.objects.filter(worker=user, area__active=True).exists():
+            return Response(
+                {
+                    "detail": "Cuenta creada. Asigna las áreas para enviar la invitación.",
+                    "account_id": user.pk,
+                    "delivery_status": "pending",
+                },
+                status=status.HTTP_201_CREATED,
+            )
         return Response(deliver_invitation(user.pk, request.user), status=status.HTTP_201_CREATED)
 
 

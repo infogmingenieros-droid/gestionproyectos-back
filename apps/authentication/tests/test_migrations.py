@@ -193,11 +193,12 @@ class MigrationDefinitionTests(SimpleTestCase):
         self.assertIn("v_supervision=0 AND NOT(v_responsable<=>v_persona)", desired)
         self.assertNotIn("COORDINADOR", desired)
 
-    def test_all_areas_view_is_dynamic_and_does_not_multiply_availability(self):
+    def test_worker_area_scope_view_uses_memberships_only(self):
         scope = (SQL_DIR / "v_trabajador_area_autorizada.sql").read_text(encoding="utf-8")
         availability = (SQL_DIR / "v_disponibilidad_actual.sql").read_text(encoding="utf-8")
-        self.assertIn("JOIN area a ON a.activa=1", scope)
-        self.assertIn("t.todas_las_areas=1", scope)
-        self.assertIn("t.area_id=a.id", scope)
-        self.assertIn("t.todas_las_areas", availability)
-        self.assertNotIn("JOIN trabajador_area", availability)
+        self.assertIn("FROM trabajador_area ta", scope)
+        self.assertIn("JOIN area a ON a.id = ta.area_id AND a.activa = 1", scope)
+        self.assertNotIn("todas_las_areas", scope)
+        self.assertNotIn("t.area_id", scope)
+        self.assertNotIn("todas_las_areas", availability)
+        self.assertNotIn("t.area_id", availability)

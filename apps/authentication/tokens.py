@@ -126,7 +126,7 @@ def consume_stored(token, purpose, *, user=None):
 def inspect_stored(token, purpose):
     claims = decode_token(token, purpose)
     record = (
-        AuthToken.objects.select_related("user", "user__area")
+        AuthToken.objects.select_related("user")
         .filter(
             digest=digest_token(token),
             purpose=purpose,

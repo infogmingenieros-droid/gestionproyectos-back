@@ -247,7 +247,8 @@ class RecoveryAutomationTests(unittest.TestCase):
             )
             self.assertEqual(failed.status_code, 401)
             body = failed.json()
-            self.assertEqual(set(body), {"title", "message", "timestamp", "code"})
+            self.assertTrue({"title", "timestamp", "code"}.issubset(set(body)))
+        self.assertTrue(set(body).issubset({"title", "message", "timestamp", "code", "account_id", "delivery_status"}))
             self.assertEqual(body["code"], "invalid_credentials")
 
         session_one = self.client.post(
@@ -283,7 +284,9 @@ class RecoveryAutomationTests(unittest.TestCase):
             content_type="application/json",
         )
         self.assertEqual(bad_link.status_code, 400)
-        self.assertEqual(set(bad_link.json()), {"title", "message", "timestamp", "code"})
+        body = bad_link.json()
+        self.assertTrue({"title", "timestamp", "code"}.issubset(set(body)))
+        self.assertTrue(set(body).issubset({"title", "message", "timestamp", "code", "account_id", "delivery_status"}))
         self.assertEqual(bad_link.json()["code"], "invalid_link")
 
     def test_admin_listing_is_protected_and_manual_issue_route_is_removed(self):
