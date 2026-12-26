@@ -33,7 +33,7 @@ class DashboardKpisSerializer(serializers.Serializer):
 class DashboardDaySerializer(serializers.Serializer):
     date = serializers.DateField()
     created = serializers.IntegerField()
-    completed = serializers.IntegerField(help_text="Tareas distintas actualizadas ese día en estado terminal. Incluye cierres anteriores a una reapertura.")
+    completed = serializers.IntegerField(help_text="Cierres estimados según la última actualización de tareas actualmente cerradas, sin canceladas.")
 
 
 class DashboardStateSerializer(serializers.Serializer):
@@ -91,7 +91,32 @@ class DashboardAttentionSerializer(serializers.Serializer):
     unscheduled = DashboardQueueSerializer()
 
 
+class DashboardTaskQuerySerializer(DashboardQuerySerializer):
+    kind = serializers.ChoiceField(choices=("pending", "overdue", "blocked", "state", "person"))
+    page = serializers.IntegerField(min_value=1, max_value=1000000, default=1)
+    person_id = serializers.IntegerField(min_value=1, required=False)
+    codes = serializers.ListField(child=serializers.RegexField(r"^(?:[0-9]{1,18}|[A-Za-z_][A-Za-z_0-9]{0,63})$"),
+                                  required=False, allow_empty=False)
+
+    def validate(self, attrs):
+        for kind, field in (("person", "person_id"), ("state", "codes")):
+            if attrs["kind"] == kind and field not in attrs:
+                raise serializers.ValidationError({field: "Indica el filtro del detalle."})
+        return attrs
+
+
+class DashboardTaskPageSerializer(serializers.Serializer):
+    items = DashboardTaskSerializer(many=True)
+    has_next = serializers.BooleanField()
+
+
+class DashboardPersonSerializer(serializers.Serializer):
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+
+
 class DashboardStatisticsSerializer(serializers.Serializer):
+    responsibles = DashboardPersonSerializer(many=True)
     as_of = serializers.DateTimeField()
     start = serializers.DateField()
     end = serializers.DateField()

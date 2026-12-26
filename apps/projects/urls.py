@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     DashboardStatisticsView,
+    DashboardTasksView,
     ProjectAreasView,
     ProjectCatalogView,
     ProjectChartsView,
@@ -33,6 +34,7 @@ from .views import (
 from .quick_views import FavoritesView, TaskFavoriteView, TaskOperationView, TaskUndoView, RelationOptionsView
 
 urlpatterns = [
+    path("dashboard/tasks/", DashboardTasksView.as_view()),
     path("dashboard/statistics/", DashboardStatisticsView.as_view()),
     path("favorites/", FavoritesView.as_view()),
     path("<int:project_id>/tasks/<int:task_id>/favorite/", TaskFavoriteView.as_view()),

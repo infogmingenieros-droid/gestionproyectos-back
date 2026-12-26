@@ -32,7 +32,7 @@ from apps.teams.models import Team, TeamMember
 from apps.workers.models import Worker, WorkerArea
 
 
-class ProjectStatusServiceTests(unittest.TestCase):
+class ProjectApiFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         if os.environ.get("AUTH_TEST_SQLITE") != "1" or connection.vendor != "sqlite":
@@ -63,14 +63,16 @@ class ProjectStatusServiceTests(unittest.TestCase):
             TaskOrder,
             TaskCalendarIntent,
         ]
+        existing = set(connection.introspection.table_names())
+        cls.created_tables = [model for model in cls.tables if model._meta.db_table not in existing]
         with connection.schema_editor() as editor:
-            for model in cls.tables:
+            for model in cls.created_tables:
                 editor.create_model(model)
 
     @classmethod
     def tearDownClass(cls):
         with connection.schema_editor() as editor:
-            for model in reversed(cls.tables):
+            for model in reversed(cls.created_tables):
                 editor.delete_model(model)
 
     def setUp(self):
@@ -127,6 +129,8 @@ class ProjectStatusServiceTests(unittest.TestCase):
         self.assertEqual(response.status_code, 201, response.content)
         return response.json()
 
+
+class ProjectStatusServiceTests(ProjectApiFixture):
     def test_exception_format_contains_required_fields(self):
         response = self._request("get", "999999/estados/", user=self.admin)
         self.assertEqual(response.status_code, 404)

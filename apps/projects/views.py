@@ -70,8 +70,10 @@ from .services.task_detail import detail_context, subtask_page, relation_candida
 from .services.teams import team_options, project_team_options
 from .services.state_templates import preset_templates
 from .services.ordering import move_task
-from .dashboard_serializers import DashboardQuerySerializer, DashboardStatisticsSerializer
-from .services.dashboard import dashboard_statistics
+from .dashboard_serializers import (
+    DashboardQuerySerializer, DashboardStatisticsSerializer, DashboardTaskPageSerializer, DashboardTaskQuerySerializer,
+)
+from .services.dashboard import dashboard_statistics, dashboard_tasks
 
 
 class ProjectApiView(APIView):
@@ -199,9 +201,17 @@ class ProjectMembersView(ProjectApiView):
 
 
 
+class DashboardTasksView(ProjectApiView):
+    @extend_schema(parameters=[DashboardTaskQuerySerializer], responses=DashboardTaskPageSerializer)
+    def get(self, request):
+        query = DashboardTaskQuerySerializer(data=request.query_params)
+        query.is_valid(raise_exception=True)
+        return Response(DashboardTaskPageSerializer(dashboard_tasks(request.user, query.validated_data)).data)
+
+
 class DashboardStatisticsView(ProjectApiView):
     @extend_schema(parameters=[DashboardQuerySerializer], responses=DashboardStatisticsSerializer,
-                   description="Indicadores actuales del alcance autorizado. El periodo filtra las altas, los fines reales y el cumplimiento.")
+                   description="Indicadores actuales del alcance autorizado. El periodo filtra las altas, los cierres estimados y el cumplimiento.")
     def get(self, request):
         query = DashboardQuerySerializer(data=request.query_params)
         query.is_valid(raise_exception=True)
