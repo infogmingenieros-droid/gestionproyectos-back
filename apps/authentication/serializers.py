@@ -34,32 +34,27 @@ class LoginSerializer(EmailSerializer):
     password = serializers.CharField(max_length=1024, trim_whitespace=False, write_only=True)
 
 
-class InvitationSerializer(StrictSerializer):
-    first_names = serializers.CharField(max_length=100)
-    last_names = serializers.CharField(max_length=120)
-    email = serializers.EmailField(max_length=254)
-    role = serializers.ChoiceField(choices=FINAL_ROLES)
-    all_areas = serializers.BooleanField(default=False)
-    area_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), default=list)
-
-    def validate_email(self, value):
-        email = gmail_address(value)
-        if Worker.objects.filter(email__iexact=email).exists():
-            raise serializers.ValidationError("El correo ya está registrado")
-        return email
-
-    def validate(self, attrs):
-        ids = attrs["area_ids"]
-        if attrs["all_areas"]:
-            if ids:
-                raise serializers.ValidationError({"area_ids": "Todas no admite selecciones individuales."})
-            if not Area.objects.filter(active=True).exists():
-                raise serializers.ValidationError({"area_ids": "No hay áreas activas disponibles"})
-        else:
-            if not ids or len(ids) != len(set(ids)):
-                raise serializers.ValidationError({"area_ids": "Selecciona al menos un área, sin duplicados"})
-            if Area.objects.filter(pk__in=ids, active=True).count() != len(ids):
-                raise serializers.ValidationError({"area_ids": "Hay áreas inexistentes o inactivas"})
+class InvitationSerializer(StrictSerializer):
+    first_names = serializers.CharField(max_length=100)
+    last_names = serializers.CharField(max_length=120)
+    email = serializers.EmailField(max_length=254)
+    role = serializers.ChoiceField(choices=FINAL_ROLES)
+    area_ids = serializers.ListField(child=serializers.IntegerField(min_value=1), default=list)
+
+    def validate_email(self, value):
+        email = gmail_address(value)
+        if Worker.objects.filter(email__iexact=email).exists():
+            raise serializers.ValidationError("El correo ya está registrado")
+        return email
+
+    def validate(self, attrs):
+        ids = attrs["area_ids"]
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError({"area_ids": "Selecciona áreas sin duplicados."})
+        if ids and Area.objects.filter(pk__in=ids, active=True).count() != len(ids):
+            raise serializers.ValidationError({"area_ids": "Hay áreas inexistentes o inactivas."})
+        if attrs["role"] == "ADMINISTRADOR":
+            attrs["area_ids"] = []
         return attrs
 
 

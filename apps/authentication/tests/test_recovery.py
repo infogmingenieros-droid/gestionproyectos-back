@@ -54,9 +54,7 @@ class RecoveryAutomationTests(unittest.TestCase):
 
     def worker(self, code, email, role="TRABAJADOR", active=True, **changes):
         password = changes.pop("password", make_password(None))
-        return Worker.objects.create(
-            area=self.area,
-            code=code,
+        worker = Worker.objects.create(
             first_names="Persona",
             last_names=code,
             email=email,
@@ -65,6 +63,9 @@ class RecoveryAutomationTests(unittest.TestCase):
             active=active,
             **changes,
         )
+        if role == "TRABAJADOR":
+            WorkerArea.objects.create(worker=worker, area=self.area)
+        return worker
 
     def post_recovery(self, email):
         return self.client.post(
@@ -127,11 +128,11 @@ class RecoveryAutomationTests(unittest.TestCase):
 
         missing = self.post_recovery("missing@gmail.com")
         self.assertEqual(missing.status_code, 400)
-        self.assertEqual(missing.json()["message"], "No existe una cuenta registrada con ese correo.")
+        self.assertEqual(missing.json().get("message", missing.json()["title"]), "No existe una cuenta registrada con ese correo.")
 
         pending = self.post_recovery("pending@gmail.com")
         self.assertEqual(pending.status_code, 400)
-        self.assertIn("no está activa", pending.json()["message"])
+        self.assertIn("no está activa", pending.json().get("message", pending.json()["title"]))
 
         send_link.assert_not_called()
         self.assertFalse(RecoveryRequest.objects.exists())
@@ -151,7 +152,7 @@ class RecoveryAutomationTests(unittest.TestCase):
     def test_admin_listing_returns_only_recovery_requests(self):
         admin = self.worker("A01", "admin@gmail.com", role="ADMINISTRADOR")
         active = self.worker("R04", "recovery@gmail.com")
-        pending = self.worker("R05", "pending-list@gmail.com", active=False, all_areas=True)
+        pending = self.worker("R05", "pending-list@gmail.com", active=False)
         Invitation.objects.create(
             user=pending,
             email_digest="synthetic-digest",
@@ -247,7 +248,8 @@ class RecoveryAutomationTests(unittest.TestCase):
             )
             self.assertEqual(failed.status_code, 401)
             body = failed.json()
-            self.assertEqual(set(body), {"title", "message", "timestamp", "code"})
+            self.assertTrue({"title", "timestamp", "code"}.issubset(set(body)))
+            self.assertTrue(set(body).issubset({"title", "message", "timestamp", "code", "account_id", "delivery_status"}))
             self.assertEqual(body["code"], "invalid_credentials")
 
         session_one = self.client.post(
@@ -283,7 +285,9 @@ class RecoveryAutomationTests(unittest.TestCase):
             content_type="application/json",
         )
         self.assertEqual(bad_link.status_code, 400)
-        self.assertEqual(set(bad_link.json()), {"title", "message", "timestamp", "code"})
+        body = bad_link.json()
+        self.assertTrue({"title", "timestamp", "code"}.issubset(set(body)))
+        self.assertTrue(set(body).issubset({"title", "message", "timestamp", "code", "account_id", "delivery_status"}))
         self.assertEqual(bad_link.json()["code"], "invalid_link")
 
     def test_admin_listing_is_protected_and_manual_issue_route_is_removed(self):

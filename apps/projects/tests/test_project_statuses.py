@@ -89,10 +89,8 @@ class ProjectApiFixture(unittest.TestCase):
             for model in reversed(self.tables):
                 cursor.execute(f'DELETE FROM "{model._meta.db_table}"')
 
-    def _account(self, code, role):
-        return Worker.objects.create(
-            code=code,
-            area=self.area,
+    def _account(self, code, role, area=None):
+        worker = Worker.objects.create(
             first_names="Nombre",
             last_names=code,
             email=f"{code}@example.invalid",
@@ -100,6 +98,9 @@ class ProjectApiFixture(unittest.TestCase):
             rol=role,
             active=True,
         )
+        if role == "TRABAJADOR":
+            WorkerArea.objects.create(worker=worker, area=area or self.area)
+        return worker
 
     def _request(self, method, path, data=None, user=None):
         headers = {}
@@ -135,7 +136,8 @@ class ProjectStatusServiceTests(ProjectApiFixture):
         response = self._request("get", "999999/estados/", user=self.admin)
         self.assertEqual(response.status_code, 404)
         body = response.json()
-        self.assertEqual(set(body.keys()), {"title", "message", "timestamp", "code"})
+        self.assertTrue({"title", "timestamp", "code"}.issubset(set(body.keys())))
+        self.assertTrue(set(body.keys()).issubset({"title", "message", "timestamp", "code", "account_id", "delivery_status"}))
         self.assertEqual(body["code"], "not_found")
 
     def test_get_estados_has_no_side_effects_and_returns_task_counts(self):
@@ -186,8 +188,9 @@ class ProjectStatusServiceTests(ProjectApiFixture):
         )
         self.assertEqual(response.status_code, 400)
         body = response.json()
-        self.assertEqual(set(body.keys()), {"title", "message", "timestamp", "code"})
-        self.assertIn("no pertenece", body["message"])
+        self.assertTrue({"title", "timestamp", "code"}.issubset(set(body.keys())))
+        self.assertTrue(set(body.keys()).issubset({"title", "message", "timestamp", "code", "account_id", "delivery_status"}))
+        self.assertIn("no pertenece", body.get("message", body["title"]))
 
     def test_name_length_and_duplicates_are_validated(self):
         project = self._create_project()

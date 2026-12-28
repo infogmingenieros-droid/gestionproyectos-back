@@ -6,7 +6,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from apps.organization.models import Area
-from apps.workers.models import Worker
+from apps.workers.models import Worker, WorkerArea
 
 from ..models import Project, ProjectFavorite, ProjectMember, ProyectoEstado, Task
 from ..services.lifecycle import set_project_lifecycle
@@ -22,7 +22,7 @@ def require_isolated_sqlite():
 
 
 def _tables():
-    return [Area, Worker, Project, ProjectFavorite, ProjectMember, ProyectoEstado, Task]
+    return [Area, Worker, WorkerArea, Project, ProjectFavorite, ProjectMember, ProyectoEstado, Task]
 
 
 class ProjectLifecycleTests(unittest.TestCase):
@@ -54,8 +54,9 @@ class ProjectLifecycleTests(unittest.TestCase):
         with connection.cursor() as cursor:
             cursor.execute("DELETE FROM prueba_entregable")
         self.area = Area.objects.create(code=f"A{n}", name=f"Area {n}", active=True)
-        self.admin = Worker.objects.create(code=f"ADM{n}", area=self.area, first_names="Admin", last_names="User", email=f"admin{n}@example.test", password="!", rol="ADMINISTRADOR", active=True)
-        self.worker = Worker.objects.create(code=f"WRK{n}", area=self.area, first_names="Worker", last_names="User", email=f"worker{n}@example.test", password="!", rol="TRABAJADOR", active=True)
+        self.admin = Worker.objects.create(first_names="Admin", last_names="User", email=f"admin{n}@example.test", password="!", rol="ADMINISTRADOR", active=True)
+        self.worker = Worker.objects.create(first_names="Worker", last_names="User", email=f"worker{n}@example.test", password="!", rol="TRABAJADOR", active=True)
+        WorkerArea.objects.create(worker=self.worker, area=self.area)
         self.project = Project.objects.create(name=f"Proyecto {n}", area=self.area, state_code="EN_CURSO", created_by=self.admin)
 
     def _leaf(self, state_code, category=None):

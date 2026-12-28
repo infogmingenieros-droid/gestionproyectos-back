@@ -56,8 +56,9 @@ class QuickTaskFixture(unittest.TestCase):
     def setUp(self):
         code = uuid4().hex[:7]
         area = Area.objects.create(name=code, code=code, active=True)
-        self.admin = Worker.objects.create(code=code, rol="ADMINISTRADOR", area=area, email=code+"@example.test")
-        self.worker = Worker.objects.create(code="W"+code, rol="TRABAJADOR", area=area, email="w"+code+"@example.test")
+        self.admin = Worker.objects.create(rol="ADMINISTRADOR", email=code+"@example.test")
+        self.worker = Worker.objects.create(rol="TRABAJADOR", email="w"+code+"@example.test")
+        WorkerArea.objects.create(worker=self.worker, area=area)
         self.project = Project.objects.create(area=area, created_by=self.admin, name=code, state_code="EN_CURSO")
         ProjectMember.objects.create(project=self.project, worker=self.worker)
         self.task = Task.objects.create(project=self.project, name=code, responsible=self.worker, state_code="PENDIENTE")

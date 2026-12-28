@@ -6,6 +6,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.organization.models import Area
+from apps.workers.models import WorkerArea
 
 from ..models import (
     Project,
@@ -24,9 +25,7 @@ class DashboardTests(ProjectApiFixture):
     def setUp(self):
         super().setUp()
         self.outside = Area.objects.create(name="Otra", code="OTRA", active=True)
-        self.outsider = self._account("other", "TRABAJADOR")
-        self.outsider.area = self.outside
-        self.outsider.save(update_fields=["area"])
+        self.outsider = self._account("other", "TRABAJADOR", self.outside)
 
     def project(self, index=0, **fields):
         project = Project.objects.create(name=f"Proyecto {index}", created_by=self.admin, area=self.area, **fields)
@@ -76,7 +75,7 @@ class DashboardTests(ProjectApiFixture):
         filtered = self.dashboard(f"?project_id={p.pk}&area_id={p.area_id}&responsible_id={other.pk}", "worker")
         self.assertEqual(filtered["kpis"]["pending_tasks"], 1)
         self.assertEqual(filtered["attention"]["unscheduled"]["items"][0]["id"], parent.pk)
-        for params, role in [("", "outsider"), (f"?area_id={other.area_id}", "admin"), ("?project_id=999999", "worker")]:
+        for params, role in [("", "outsider"), (f"?area_id={self.outside.pk}", "admin"), ("?project_id=999999", "worker")]:
             empty = self.dashboard(params, role)
             self.assertEqual(empty["projects"], [])
             self.assertIsNone(empty["kpis"]["progress_percent"])
@@ -216,3 +215,17 @@ class DashboardTests(ProjectApiFixture):
         self.assertEqual(self.get(url + "kind=person").status_code, 400)
         self.assertEqual(self.get(url + "kind=state").status_code, 400)
         self.assertIn(self.client.get(url + "kind=pending").status_code, (401, 403))
+
+    def test_dashboard_respects_area_membership_changes(self):
+        project = self.project()
+        self.task(project, responsible=self.worker)
+        membership = WorkerArea.objects.create(worker=self.worker, area=self.outside)
+        second = Project.objects.create(name="Otro", area=self.outside, created_by=self.admin)
+        ProjectMember.objects.create(project=second, worker=self.worker)
+        self.task(second, responsible=self.worker)
+        self.assertEqual(self.dashboard(role="worker")["kpis"]["pending_tasks"], 2)
+        membership.delete()
+        data = self.dashboard(role="worker")
+        self.assertEqual([p["id"] for p in data["projects"]], [project.pk])
+        detail = self.get(f"/api/projects/dashboard/tasks/?kind=pending&project_id={second.pk}", "worker")
+        self.assertEqual(detail.json()["items"], [])

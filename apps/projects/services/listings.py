@@ -2,6 +2,7 @@ from django.db.models import Exists, OuterRef, Q
 
 from apps.organization.models import Area
 from apps.pagination import cursor_page
+from apps.workers.services.areas import authorized_areas
 
 from ..models import ProjectMember
 from .access import visible_projects
@@ -34,9 +35,17 @@ def project_page(user, query):
 
 
 def project_area_page(user, query):
-    projects = project_queryset(user, query)
-    areas = Area.objects.filter(pk__in=projects.values("area_id"))
+    if user.global_role == "ADMINISTRADOR":
+        areas = Area.objects.filter(active=True)
+    else:
+        areas = authorized_areas(user)
+    if "area_id" in query:
+        areas = areas.filter(pk=query["area_id"])
+    search = query.get("search", "").strip()
+    if search:
+        for word in search.split():
+            areas = areas.filter(name__icontains=word)
     return cursor_page(
-        areas, query=query, user=user, resource="project-areas",
+        areas.order_by("name"), query=query, user=user, resource="project-areas",
         serialize=lambda rows: [{"id": area.pk, "name": area.name} for area in rows],
     )
