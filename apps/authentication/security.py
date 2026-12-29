@@ -1,17 +1,12 @@
-import hashlib
-import hmac
-
-from django.conf import settings
-from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication
-from rest_framework.exceptions import AuthenticationFailed, Throttled
+from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import BasePermission
 
 from apps.workers.models import Worker
 
-from .models import AuthThrottle, AuthToken
+from .models import AuthToken
 from .services.eligibility import account_eligible
 from .tokens import InvalidToken, decode_token, digest_token
 
@@ -59,29 +54,3 @@ class IsAdministrator(BasePermission):
         return bool(request.user and request.user.is_authenticated and request.user.global_role == "ADMINISTRADOR")
 
 
-DAILY_SEND_LIMIT = 5
-
-
-def _quota_key(scope, account):
-    source = f"send:{scope}:{account}"
-    return hmac.new(settings.SECRET_KEY.encode(), source.encode(), hashlib.sha256).hexdigest()
-
-
-def consume_send_quota(scope, account):
-    key = _quota_key(scope, account)
-    now = timezone.now()
-    day = timezone.localtime(now).replace(hour=0, minute=0, second=0, microsecond=0)
-    with transaction.atomic():
-        record, _ = AuthThrottle.objects.select_for_update().get_or_create(
-            key=key, defaults={"window_started_at": day}
-        )
-        if record.window_started_at < day:
-            record.failures = 0
-            record.window_started_at = day
-        if record.failures >= DAILY_SEND_LIMIT:
-            raise Throttled(
-                detail="Se alcanzó el límite de 5 envíos diarios para esta cuenta. Intenta mañana o pide al administrador que revise el acceso.",
-            )
-        record.failures += 1
-        record.blocked_until = None
-        record.save(update_fields=["failures", "window_started_at", "blocked_until"])

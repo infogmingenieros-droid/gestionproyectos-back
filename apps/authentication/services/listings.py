@@ -44,8 +44,6 @@ def account_snapshots(accounts):
                     if invitation is not None and status == "pending_activation"
                     else None
                 ),
-                "is_blocked": False,
-                "blocked_until": None,
                 **areas[user.pk],
             }
         )
@@ -85,4 +83,5 @@ def recovery_snapshots(requests):
 def recovery_page(user, query):
     requests = RecoveryRequest.objects.select_related("user")
     requests = search_people(requests, query["search"], "user__")
-    return cursor_page(requests, query=query, user=user, resource="recoveries", serialize=recovery_snapshots)
+    return cursor_page(requests, query=query, user=user, resource="recoveries", serialize=recovery_snapshots)
+

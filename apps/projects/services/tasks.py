@@ -110,17 +110,16 @@ def create_task(user, project_id, data):
             estado = default_initial_estado(project)
         state_code = category_to_state_code(estado.categoria)
         data["state_code"] = state_code
-        if user.global_role != "ADMINISTRADOR":
-            if not supervises_project(user, project):
-                if set(assignee_ids) - {user.pk}:
-                    raise PermissionDenied(
-                        "Solo el Administrador o el coordinador del proyecto pueden asignar tareas a otros trabajadores."
-                    )
-                assignee_ids = [user.pk]
-            if estado.categoria != ProyectoEstado.Categoria.NO_INICIADO:
-                raise ValidationError(
-                    {"estado_id": "Crea la tarea en un estado por iniciar y usa las transiciones autorizadas para cambiar su estado."}
+        if not supervises_project(user, project):
+            if set(assignee_ids) - {user.pk}:
+                raise PermissionDenied(
+                    "Solo un coordinador del proyecto puede asignar tareas a otros integrantes."
                 )
+            assignee_ids = [user.pk]
+        if estado.categoria != ProyectoEstado.Categoria.NO_INICIADO:
+            raise ValidationError(
+                {"estado_id": "Crea la tarea en un estado por iniciar y usa las transiciones autorizadas para cambiar su estado."}
+            )
         reason = (data.get("reason") or "").strip()
         parent = None
         if data["parent_id"]:

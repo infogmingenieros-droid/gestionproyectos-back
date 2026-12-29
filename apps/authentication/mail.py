@@ -23,7 +23,11 @@ def send_link(email, name, purpose, token):
     url = f"{settings.FRONTEND_URL}/{path}#token={token}"
     message = f"Hola {name},\n\nUsa este enlace para {'activar tu cuenta' if purpose == 'activation' else 'restablecer tu contraseña'}:\n{url}\n\nSi no solicitaste esto, ignora este mensaje."
     if settings.EMAIL_HOST:
-        return send_smtp(email, subject, message)
+        try:
+            return send_smtp(email, subject, message)
+        except DeliveryError:
+            if not settings.RESEND_API_KEY or not settings.RESEND_FROM_EMAIL:
+                raise
     if not settings.RESEND_API_KEY or not settings.RESEND_FROM_EMAIL:
         raise DeliveryError("Servicio de correo no configurado")
     return send_resend(email, subject, message, token)

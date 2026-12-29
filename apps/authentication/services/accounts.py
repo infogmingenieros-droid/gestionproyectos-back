@@ -17,7 +17,6 @@ from apps.workers.services.areas import area_summary, authorized_areas
 from ..audit import record_auth_event
 from ..mail import DeliveryError, send_link
 from ..models import AuthToken, Invitation, RecoveryRequest
-from ..security import consume_send_quota
 from ..serializers import PasswordSerializer
 from ..tokens import InvalidToken, consume_stored, decode_token, digest_token, inspect_stored, issue_stored
 from .eligibility import account_eligible
@@ -119,7 +118,6 @@ def deliver_invitation(user_id, actor):
             and invitation.last_attempt_at > now - timedelta(seconds=60)
         ):
             raise InvitationConflict
-        consume_send_quota("activation", user.pk)
         token = issue_stored(user, "activation", now + timedelta(hours=settings.AUTH_LINK_HOURS), revoke_previous=True)
         record = AuthToken.objects.get(digest=digest_token(token))
         invitation.token = record
@@ -168,7 +166,6 @@ def deliver_invitation(user_id, actor):
 
 
 def request_password_reset(email):
-    consume_send_quota("recovery", email)
     with transaction.atomic():
         user = (
             Worker.objects.select_for_update()
@@ -256,4 +253,5 @@ def complete_password(data, purpose):
         if purpose == "reset":
             RecoveryRequest.objects.filter(user=user, resolved_at__isnull=True).update(resolved_at=timezone.now())
             record_auth_event("recovery_reset_completed", account_id=user.pk)
-        AuthToken.objects.filter(user=user, consumed_at__isnull=True).update(consumed_at=timezone.now())
+        AuthToken.objects.filter(user=user, consumed_at__isnull=True).update(consumed_at=timezone.now())
+

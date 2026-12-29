@@ -77,7 +77,7 @@ class ProjectApiFixture(unittest.TestCase):
 
     def setUp(self):
         self.client = Client(enforce_csrf_checks=True)
-        self.area = Area.objects.create(code="TEST_A", name="Ãrea A", active=True)
+        self.area = Area.objects.create(code="TEST_A", name="Área A", active=True)
 
         self.admin = self._account("admin", "ADMINISTRADOR")
         self.worker = self._account("worker", "TRABAJADOR")
@@ -183,7 +183,7 @@ class ProjectStatusServiceTests(ProjectApiFixture):
         response = self._request(
             "post",
             f"{p1['id']}/tasks/",
-            {"name": "InvÃ¡lida", "estado_id": p2_estado_id, "priority": 3},
+            {"name": "Inválida", "estado_id": p2_estado_id, "priority": 3},
             self.admin,
         )
         self.assertEqual(response.status_code, 400)
@@ -247,7 +247,7 @@ class ProjectStatusServiceTests(ProjectApiFixture):
         extra = self._request(
             "post",
             f"{pid}/estados/",
-            {"nombre": "En revisiÃ³n", "categoria": "ACTIVO", "color": "#6f6486", "icono": "search"},
+            {"nombre": "En revisión", "categoria": "ACTIVO", "color": "#6f6486", "icono": "search"},
             self.admin,
         )
         self.assertEqual(extra.status_code, 201, extra.content)

@@ -21,17 +21,12 @@ def require_admin(user):
 
 
 def supervises_project(user, project):
-    if user.global_role == "ADMINISTRADOR":
-        return True
-    return (
-        user.global_role == "TRABAJADOR"
-        and ProjectMember.objects.filter(
-            project=project,
-            worker_id=user.pk,
-            active=True,
-            project_role__in=("RESPONSABLE", "REVISOR"),
-        ).exists()
-    )
+    return ProjectMember.objects.filter(
+        project=project,
+        worker_id=user.pk,
+        active=True,
+        project_role__in=("RESPONSABLE", "REVISOR"),
+    ).exists()
 
 
 def can_access_project(user, area_id, *, is_member, is_assigned):
@@ -136,23 +131,19 @@ def require_task_permission(user, project, task, permission):
     if user.global_role != "TRABAJADOR" or not assigned or not getattr(project, permission):
         raise PermissionDenied("No tienes permiso para modificar esta tarea")
     if not ProjectMember.objects.filter(project=project, worker_id=user.pk, active=True).exists():
-        raise PermissionDenied("Se requiere participación activa en el proyecto")
+        raise PermissionDenied("Debes ser integrante activo del proyecto para modificar tareas.")
 
 
 def require_task_deletion(user, project):
-    if user.global_role == "ADMINISTRADOR":
-        return
     if ProjectMember.objects.filter(project=project, worker_id=user.pk, active=True).exists():
         return
-    raise PermissionDenied("Solo el Administrador o los integrantes activos del proyecto pueden eliminar tareas")
+    raise PermissionDenied("Debes ser integrante activo del proyecto para eliminar tareas.")
 
 
 def can_create_tasks(user, project):
     if project.state_code in CLOSED_PROJECT_STATES:
         return False
-    if user.global_role == "ADMINISTRADOR":
-        return True
-    if user.global_role != "TRABAJADOR":
+    if not account_eligible(user):
         return False
     member = ProjectMember.objects.filter(
         project=project,
@@ -160,9 +151,13 @@ def can_create_tasks(user, project):
         active=True,
         worker__active=True,
     ).exists()
-    return bool(member and (project.worker_create or supervises_project(user, project)))
+    if not member:
+        return False
+    if supervises_project(user, project):
+        return True
+    return user.global_role == "TRABAJADOR" and bool(project.worker_create)
 
 
 def require_task_creation(user, project):
     if not can_create_tasks(user, project):
-        raise PermissionDenied("Se requiere permiso de creación y participación activa en el proyecto")
+        raise PermissionDenied("Debes ser integrante activo del proyecto para crear tareas.")

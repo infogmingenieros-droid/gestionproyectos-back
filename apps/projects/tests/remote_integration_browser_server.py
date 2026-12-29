@@ -38,7 +38,7 @@ def serve(prepare=None):
     with connection.cursor() as cursor:
         cursor.execute("CREATE TABLE ausencia (id BIGINT PRIMARY KEY, trabajador_id BIGINT NOT NULL, anulada BOOLEAN NOT NULL DEFAULT 0, fecha_inicio DATE NOT NULL, fecha_fin DATE NOT NULL)")
         cursor.execute((Path(__file__).resolve().parents[2] / "authentication/migrations/sql/v_disponibilidad_actual.sql").read_text(encoding="utf-8"))
-    project = fixture.assigned_project(name="IntegraciÃ³n remota QA", worker_edit=True, worker_contribute=True)
+    project = fixture.assigned_project(name="Integración remota QA", worker_edit=True, worker_contribute=True)
     project.start_date = fixture.today - timedelta(days=20)
     project.save(update_fields=["start_date"])
     first = fixture.task(project, name="Arrastre continuo QA", responsible_id=fixture.worker.worker_id, labels=[{"name": "QA", "kind": "technical"}])
